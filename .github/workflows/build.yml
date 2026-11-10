@@ -18,11 +18,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Host Build Dependencies
+      - name: Install Build Dependencies
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            clang-19 lld-19 cmake ninja-build python3 python3-pip git wget curl
+            clang-19 lld-19 cmake ninja-build python3 python3-pip git wget curl unzip
 
       - name: Install deko3d
         run: |
@@ -39,26 +39,37 @@ jobs:
           cp -r port-source/condemned/* wolfenstein/
           cp -r port-source/sdk sdk || true
 
-          # Adjust configurations for Wolfenstein
           sed -i 's/condemned/wolfenstein/g; s/CONDEMNED/WOLFENSTEIN/g; s/cco_/wolf_/g; s/CCO_/WOLF_/g' wolfenstein/CMakeLists.txt wolfenstein/cmake/*.cmake || true
           sed -i 's/condemned/wolfenstein/g; s/cco_/wolf_/g; s/CCO_/WOLF_/g; s/cco::/wolf::/g' wolfenstein/src/*.* || true
           mv wolfenstein/cmake/cco_switch.cmake wolfenstein/cmake/wolf_switch.cmake 2>/dev/null || true
           python3 -c "import os, glob; [os.rename(f, f.replace('/cco_', '/wolf_')) for f in glob.glob('wolfenstein/src/cco_*')]"
-          
-          # Fix codegen manifest & paths for wolfenstein
-          sed -i 's/condemned_manifest/wolfenstein_manifest/g' wolfenstein/tools/codegen.sh
-          sed -i 's|out/linux-amd64/rexglue|out/host/rexglue|g' wolfenstein/tools/codegen.sh
-          mv wolfenstein/recomp/condemned_manifest.toml.in wolfenstein/recomp/wolfenstein_manifest.toml.in 2>/dev/null || true
-          
-          # Clean TOML function definitions for Wolfenstein
-          cat << 'EOF' > wolfenstein/recomp/wolfenstein_functions.toml
-          [functions]
-          EOF
-          cat << 'EOF' > wolfenstein/recomp/wolfenstein_leaf_functions.toml
-          [functions]
+
+          # Wolfenstein manifest
+          cat << 'EOF' > wolfenstein/recomp/wolfenstein_manifest.toml.in
+          [project]
+          name = "wolfenstein"
+          sdk_version = "0.10.1"
+          game_root = "@GAME@"
+
+          [entrypoint]
+          file_path = "@XEX@"
+          out_directory_path = "generated/default"
+          includes = ["wolfenstein_functions.toml"]
           EOF
 
-          chmod +x wolfenstein/tools/*.sh wolfenstein/tools/*.py shaders/*.sh
+          # Resolved functions for Wolfenstein retail 3C343D7F
+          cat << 'EOF' > wolfenstein/recomp/wolfenstein_functions.toml
+          [functions]
+          0x829FEE60 = { size = 0x20 }
+          0x8221C768 = { size = 0x10 }
+          0x8221C778 = { size = 0x14 }
+          0x8221C78C = { size = 0x28 }
+          0x8221C7B4 = { size = 0x40 }
+          0x8226D790 = { size = 0x20 }
+          0x82362620 = { size = 0x20 }
+          0x826EAC38 = { size = 0x8 }
+          0x826EAC40 = { size = 0x20 }
+          EOF
 
       - name: Download & Extract default.xex
         run: |
@@ -102,17 +113,38 @@ jobs:
           EOF
           sha256sum game/default.xex
 
-      - name: Run Static Recompilation (codegen)
+      - name: Run ReXGlue Static Codegen
         run: |
-          export CC_HOST=clang-19
-          export CXX_HOST=clang++-19
-          bash wolfenstein/tools/codegen.sh game/default.xex
+          echo "Downloading ReXGlue prebuilt toolkit..."
+          wget -q https://github.com/rexglue/rexglue-sdk/releases/download/v0.10.1/rexglue-sdk-0.10.1-linux-amd64.zip -O /tmp/rexglue.zip
+          unzip -q /tmp/rexglue.zip "linux-amd64/bin/*" "linux-amd64/lib/*" -d /tmp/rexglue
+          export LD_LIBRARY_PATH=/tmp/rexglue/linux-amd64/lib
+          export REXGLUE=/tmp/rexglue/linux-amd64/bin/rexglue
+
+          ROOT=$PWD
+          XEX=$PWD/game/default.xex
+          GAME_DIR=$PWD/game
+          RECOMP=$PWD/wolfenstein/recomp
+
+          REL_XEX=$(python3 -c "import os,sys;print(os.path.relpath(sys.argv[1],sys.argv[2]))" "$XEX" "$RECOMP")
+          REL_GAME=$(python3 -c "import os,sys;print(os.path.relpath(sys.argv[1],sys.argv[2]))" "$GAME_DIR" "$RECOMP")
+          sed -e "s|@XEX@|$REL_XEX|; s|@GAME@|$REL_GAME|" "$RECOMP/wolfenstein_manifest.toml.in" > "$RECOMP/wolfenstein_manifest.toml"
+
+          echo "Running codegen..."
+          (cd "$RECOMP" && "$REXGLUE" -f codegen wolfenstein_manifest.toml)
+          echo "Codegen generated $(ls "$RECOMP/generated/default"/*.cpp | wc -l) files!"
 
       - name: Build Nintendo Switch NRO
         run: |
           export DEVKITPRO=/opt/devkitpro
           export PATH=$DEVKITPRO/devkitA64/bin:$DEVKITPRO/tools/bin:$PATH
+          
+          # Adapt make_nx_pch.py for wolfenstein
+          sed -i 's/condemned/wolfenstein/g; s/cco_/wolf_/g' wolfenstein/tools/make_nx_pch.py || true
+          
+          # Build NRO
           sed -i 's/condemned/wolfenstein/g; s/CCO_/WOLF_/g' wolfenstein/tools/build_linux.sh
+          chmod +x wolfenstein/tools/*.sh wolfenstein/tools/*.py shaders/*.sh
           bash wolfenstein/tools/build_linux.sh
 
       - name: Upload NRO Artifact
