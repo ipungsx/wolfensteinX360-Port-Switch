@@ -24,10 +24,9 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y \
             clang-19 lld-19 cmake ninja-build python3 python3-pip git wget curl
 
-      - name: Install deko3d in devkitPro
+      - name: Install deko3d
         run: |
-          dkp-pacman -Syu --noconfirm
-          dkp-pacman -S --noconfirm switch-dev deko3d
+          dkp-pacman -Sy --noconfirm --needed deko3d || true
 
       - name: Setup Porting Source Code
         run: |
@@ -51,7 +50,7 @@ jobs:
           sed -i 's|out/linux-amd64/rexglue|out/host/rexglue|g' wolfenstein/tools/codegen.sh
           mv wolfenstein/recomp/condemned_manifest.toml.in wolfenstein/recomp/wolfenstein_manifest.toml.in 2>/dev/null || true
           
-          # Reset function TOML files for clean Wolfenstein codegen
+          # Clean TOML function definitions for Wolfenstein
           cat << 'EOF' > wolfenstein/recomp/wolfenstein_functions.toml
           [functions]
           EOF
