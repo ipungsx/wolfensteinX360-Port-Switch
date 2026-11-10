@@ -9,7 +9,7 @@ name: Build Wolfenstein Switch NRO
 
 jobs:
   codegen:
-    name: ReXGlue Codegen
+    name: ReXGlue Codegen & SDK Setup
     runs-on: ubuntu-24.04
 
     steps:
@@ -25,13 +25,24 @@ jobs:
           cp -r port-source/toolchain/* toolchain/
           cp -r port-source/tools/* tools/
           cp -r port-source/condemned/* wolfenstein/
-          cp -r port-source/sdk sdk || true
 
           sed -i 's/condemned/wolfenstein/g; s/CONDEMNED/WOLFENSTEIN/g; s/cco_/wolf_/g; s/CCO_/WOLF_/g' wolfenstein/CMakeLists.txt wolfenstein/cmake/*.cmake || true
           sed -i 's/condemned/wolfenstein/g; s/cco_/wolf_/g; s/CCO_/WOLF_/g; s/cco::/wolf::/g' wolfenstein/src/*.* || true
           mv wolfenstein/cmake/cco_switch.cmake wolfenstein/cmake/wolf_switch.cmake 2>/dev/null || true
           python3 -c "import os, glob; [os.rename(f, f.replace('/cco_', '/wolf_')) for f in glob.glob('wolfenstein/src/cco_*')]"
           sed -i 's/condemned_pch.h/wolfenstein_pch.h/g' wolfenstein/tools/make_nx_pch.py || true
+
+      - name: Setup ReXGlue NX SDK
+        run: |
+          echo "Cloning and configuring rexglue-sdk-nx..."
+          git clone https://github.com/nx-mod/rexglue-sdk-nx.git sdk
+          git -C sdk checkout f961303fe3c6e3a90905b379ff4bf3de9a35a757
+          (cd sdk && python3 tools/switch_setup.py)
+
+          echo "Applying SDK patches..."
+          git -C sdk apply "$GITHUB_WORKSPACE"/wolfenstein/sdk-patches/*.patch
+          mkdir -p wolfenstein/out
+          cat wolfenstein/sdk-patches/*.patch | sha256sum | cut -d' ' -f1 > wolfenstein/out/sdk-patches.stamp
 
       - name: Download & Extract default.xex
         run: |
@@ -97,15 +108,16 @@ jobs:
           /tmp/rexglue/linux-amd64/bin/rexglue -f codegen wolfenstein_manifest.toml
           echo "Codegen generated $(ls "$RECOMP/generated/default"/*.cpp | wc -l) files!"
 
-      - name: Upload Codegen Artifacts
+      - name: Upload Workspace Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: codegen-sources
+          name: prepared-workspace
           path: |
             wolfenstein
             shaders
             tools
             toolchain
+            sdk
             game
 
   build-nro:
@@ -116,10 +128,10 @@ jobs:
       image: devkitpro/devkita64:latest
 
     steps:
-      - name: Download Codegen Artifacts
+      - name: Download Workspace Artifacts
         uses: actions/download-artifact@v4
         with:
-          name: codegen-sources
+          name: prepared-workspace
 
       - name: Install Build Dependencies
         run: |
