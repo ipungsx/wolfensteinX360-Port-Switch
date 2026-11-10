@@ -2,11 +2,6 @@ name: Build Wolfenstein Switch NRO
 
 "on":
   workflow_dispatch:
-    inputs:
-      xex_download_url:
-        description: 'Direct download URL for default.xex or ISO'
-        required: false
-        default: 'https://drive.google.com/uc?export=download&id=102bGLMCdl-tm5BjgB6Ru5W3ffB72uK0K'
   push:
     branches:
       - main
@@ -22,9 +17,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          fetch-depth: 0
 
       - name: Install Host Build Dependencies
         run: |
@@ -37,13 +29,32 @@ jobs:
           dkp-pacman -Syu --noconfirm
           dkp-pacman -S --noconfirm switch-dev deko3d
 
-      - name: Prepare default.xex
+      - name: Setup Porting Source Code
+        run: |
+          echo "Cloning port structure..."
+          git clone --recursive https://github.com/ipungsx/condemnedCOx360-Port-Switch.git port-source
+          mkdir -p wolfenstein shaders tools toolchain
+          cp -r port-source/shaders/* shaders/
+          cp -r port-source/toolchain/* toolchain/
+          cp -r port-source/tools/* tools/
+          cp -r port-source/condemned/* wolfenstein/
+          cp -r port-source/sdk sdk || true
+
+          # Adjust configurations for Wolfenstein
+          sed -i 's/condemned/wolfenstein/g; s/CONDEMNED/WOLFENSTEIN/g; s/cco_/wolf_/g; s/CCO_/WOLF_/g' wolfenstein/CMakeLists.txt wolfenstein/cmake/*.cmake || true
+          sed -i 's/condemned/wolfenstein/g; s/cco_/wolf_/g; s/CCO_/WOLF_/g; s/cco::/wolf::/g' wolfenstein/src/*.* || true
+          mv wolfenstein/cmake/cco_switch.cmake wolfenstein/cmake/wolf_switch.cmake 2>/dev/null || true
+          python3 -c "import os, glob; [os.rename(f, f.replace('/cco_', '/wolf_')) for f in glob.glob('wolfenstein/src/cco_*')]"
+          sed -i 's/condemned/wolfenstein/g' wolfenstein/tools/codegen.sh
+          chmod +x wolfenstein/tools/*.sh wolfenstein/tools/*.py shaders/*.sh
+
+      - name: Download & Extract default.xex
         run: |
           mkdir -p game
           python3 - << 'EOF'
-          import urllib.request, urllib.parse, http.cookiejar, re, os, struct
+          import urllib.request, urllib.parse, http.cookiejar, re, os
 
-          url = "${{ github.event.inputs.xex_download_url || 'https://drive.google.com/uc?export=download&id=102bGLMCdl-tm5BjgB6Ru5W3ffB72uK0K' }}"
+          url = 'https://drive.google.com/uc?export=download&id=102bGLMCdl-tm5BjgB6Ru5W3ffB72uK0K'
           cj = http.cookiejar.CookieJar()
           opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
           req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
@@ -52,15 +63,12 @@ jobs:
 
           action_m = re.search(r'action="([^"]*)"', html)
           if action_m:
-              action = action_m.group(1)
-              inputs = dict(re.findall(r'name="([^"]*)"\s+value="([^"]*)"', html))
-              dl_url = action + '?' + urllib.parse.urlencode(inputs)
+              dl_url = action_m.group(1) + '?' + urllib.parse.urlencode(dict(re.findall(r'name="([^"]*)"\s+value="([^"]*)"', html)))
           else:
               dl_url = url
 
           def read_range(u, op, start, size):
-              end = start + size - 1
-              r = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0', 'Range': f'bytes={start}-{end}'})
+              r = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0', 'Range': f'bytes={start}-{start+size-1}'})
               with op.open(r) as res:
                   return res.read()
 
@@ -70,17 +78,17 @@ jobs:
           length = 14430208
           offset = base + start_sector * SECTOR
 
+          print("Streaming default.xex from Google Drive...")
           with open("game/default.xex", "wb") as f:
               downloaded = 0
               chunk = 4 * 1024 * 1024
               while downloaded < length:
                   sz = min(chunk, length - downloaded)
-                  data = read_range(dl_url, opener, offset + downloaded, sz)
-                  f.write(data)
-                  downloaded += len(data)
+                  f.write(read_range(dl_url, opener, offset + downloaded, sz))
+                  downloaded += sz
           print("Saved game/default.xex successfully.")
           EOF
-          ls -la game/default.xex
+          sha256sum game/default.xex
 
       - name: Run Static Recompilation (codegen)
         run: |
