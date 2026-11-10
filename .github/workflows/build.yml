@@ -48,7 +48,7 @@ jobs:
       - name: Download & Extract default.xex
         run: |
           mkdir -p game
-          python3 - << 'EOF'
+          python3 - << 'PY_EOF'
           import urllib.request, urllib.parse, http.cookiejar, re, os
 
           url = 'https://drive.google.com/uc?export=download&id=REDACTED_USE_SECRET'
@@ -84,7 +84,7 @@ jobs:
                   f.write(read_range(dl_url, opener, offset + downloaded, sz))
                   downloaded += sz
           print("Saved game/default.xex successfully.")
-          EOF
+          PY_EOF
           sha256sum game/default.xex
 
       - name: Run ReXGlue Static Codegen
@@ -100,30 +100,9 @@ jobs:
           RECOMP="$ROOT/wolfenstein/recomp"
 
           mkdir -p "$RECOMP"
-          cat << 'EOF_FUNCS' > "$RECOMP/wolfenstein_functions.toml"
-[functions]
-0x829FEE60 = { size = 0x20 }
-0x8221C768 = { size = 0x10 }
-0x8221C778 = { size = 0x14 }
-0x8221C78C = { size = 0x28 }
-0x8221C7B4 = { size = 0x40 }
-0x8226D790 = { size = 0x20 }
-0x82362620 = { size = 0x20 }
-0x826EAC38 = { size = 0x8 }
-0x826EAC40 = { size = 0x20 }
-EOF_FUNCS
+          python3 -c "open('$RECOMP/wolfenstein_functions.toml', 'w').write('''[functions]\n0x829FEE60 = { size = 0x20 }\n0x8221C768 = { size = 0x10 }\n0x8221C778 = { size = 0x14 }\n0x8221C78C = { size = 0x28 }\n0x8221C7B4 = { size = 0x40 }\n0x8226D790 = { size = 0x20 }\n0x82362620 = { size = 0x20 }\n0x826EAC38 = { size = 0x8 }\n0x826EAC40 = { size = 0x20 }\n''')"
 
-          cat << EOF_MANIFEST > "$RECOMP/wolfenstein_manifest.toml"
-[project]
-name = "wolfenstein"
-sdk_version = "0.10.1"
-game_root = "$GAME_DIR"
-
-[entrypoint]
-file_path = "$XEX"
-out_directory_path = "$RECOMP/generated/default"
-includes = ["wolfenstein_functions.toml"]
-EOF_MANIFEST
+          python3 -c "open('$RECOMP/wolfenstein_manifest.toml', 'w').write('''[project]\nname = \"wolfenstein\"\nsdk_version = \"0.10.1\"\ngame_root = \"$GAME_DIR\"\n\n[entrypoint]\nfile_path = \"$XEX\"\nout_directory_path = \"$RECOMP/generated/default\"\nincludes = [\"wolfenstein_functions.toml\"]\n''')"
 
           export LD_LIBRARY_PATH="/tmp/rexglue/linux-amd64/lib:${LD_LIBRARY_PATH:-}"
           cd "$RECOMP"
