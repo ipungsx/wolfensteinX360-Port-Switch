@@ -22,7 +22,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            clang-19 lld-19 cmake ninja-build python3 python3-pip git wget curl unzip
+            clang-19 lld-19 cmake ninja-build python3 python3-pip git wget curl unzip libx11-xcb1 libwayland-client0
 
       - name: Install deko3d
         run: |
@@ -118,7 +118,8 @@ jobs:
           echo "Downloading ReXGlue prebuilt toolkit..."
           wget -q https://github.com/rexglue/rexglue-sdk/releases/download/v0.10.1/rexglue-sdk-0.10.1-linux-amd64.zip -O /tmp/rexglue.zip
           unzip -q /tmp/rexglue.zip "linux-amd64/bin/*" "linux-amd64/lib/*" -d /tmp/rexglue
-          export LD_LIBRARY_PATH=/tmp/rexglue/linux-amd64/lib
+          chmod +x /tmp/rexglue/linux-amd64/bin/rexglue
+          export LD_LIBRARY_PATH=/tmp/rexglue/linux-amd64/lib:$LD_LIBRARY_PATH
           export REXGLUE=/tmp/rexglue/linux-amd64/bin/rexglue
 
           ROOT=$PWD
@@ -138,10 +139,10 @@ jobs:
         run: |
           export DEVKITPRO=/opt/devkitpro
           export PATH=$DEVKITPRO/devkitA64/bin:$DEVKITPRO/tools/bin:$PATH
-          
+
           # Adapt make_nx_pch.py for wolfenstein
           sed -i 's/condemned/wolfenstein/g; s/cco_/wolf_/g' wolfenstein/tools/make_nx_pch.py || true
-          
+
           # Build NRO
           sed -i 's/condemned/wolfenstein/g; s/CCO_/WOLF_/g' wolfenstein/tools/build_linux.sh
           chmod +x wolfenstein/tools/*.sh wolfenstein/tools/*.py shaders/*.sh
