@@ -8,25 +8,13 @@ name: Build Wolfenstein Switch NRO
       - master
 
 jobs:
-  build:
-    name: Build wolfenstein.nro
+  codegen:
+    name: ReXGlue Codegen
     runs-on: ubuntu-24.04
-    container:
-      image: devkitpro/devkita64:latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Install Build Dependencies
-        run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            clang-19 lld-19 cmake ninja-build python3 python3-pip git wget curl unzip ca-certificates libx11-xcb1 libwayland-client0
-
-      - name: Install deko3d
-        run: |
-          dkp-pacman -Sy --noconfirm --needed deko3d || true
 
       - name: Setup Porting Source Code
         run: |
@@ -108,6 +96,39 @@ jobs:
           cd "$RECOMP"
           /tmp/rexglue/linux-amd64/bin/rexglue -f codegen wolfenstein_manifest.toml
           echo "Codegen generated $(ls "$RECOMP/generated/default"/*.cpp | wc -l) files!"
+
+      - name: Upload Codegen Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: codegen-sources
+          path: |
+            wolfenstein
+            shaders
+            tools
+            toolchain
+            game
+
+  build-nro:
+    name: Build wolfenstein.nro
+    needs: codegen
+    runs-on: ubuntu-24.04
+    container:
+      image: devkitpro/devkita64:latest
+
+    steps:
+      - name: Download Codegen Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: codegen-sources
+
+      - name: Install Build Dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y clang-19 lld-19 cmake ninja-build python3 git
+
+      - name: Install deko3d
+        run: |
+          dkp-pacman -Sy --noconfirm --needed deko3d || true
 
       - name: Build Nintendo Switch NRO
         run: |
