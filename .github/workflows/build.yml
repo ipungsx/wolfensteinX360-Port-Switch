@@ -45,7 +45,20 @@ jobs:
           sed -i 's/condemned/wolfenstein/g; s/cco_/wolf_/g; s/CCO_/WOLF_/g; s/cco::/wolf::/g' wolfenstein/src/*.* || true
           mv wolfenstein/cmake/cco_switch.cmake wolfenstein/cmake/wolf_switch.cmake 2>/dev/null || true
           python3 -c "import os, glob; [os.rename(f, f.replace('/cco_', '/wolf_')) for f in glob.glob('wolfenstein/src/cco_*')]"
-          sed -i 's/condemned/wolfenstein/g' wolfenstein/tools/codegen.sh
+          
+          # Fix codegen manifest & paths for wolfenstein
+          sed -i 's/condemned_manifest/wolfenstein_manifest/g' wolfenstein/tools/codegen.sh
+          sed -i 's|out/linux-amd64/rexglue|out/host/rexglue|g' wolfenstein/tools/codegen.sh
+          mv wolfenstein/recomp/condemned_manifest.toml.in wolfenstein/recomp/wolfenstein_manifest.toml.in 2>/dev/null || true
+          
+          # Reset function TOML files for clean Wolfenstein codegen
+          cat << 'EOF' > wolfenstein/recomp/wolfenstein_functions.toml
+          [functions]
+          EOF
+          cat << 'EOF' > wolfenstein/recomp/wolfenstein_leaf_functions.toml
+          [functions]
+          EOF
+
           chmod +x wolfenstein/tools/*.sh wolfenstein/tools/*.py shaders/*.sh
 
       - name: Download & Extract default.xex
@@ -100,6 +113,7 @@ jobs:
         run: |
           export DEVKITPRO=/opt/devkitpro
           export PATH=$DEVKITPRO/devkitA64/bin:$DEVKITPRO/tools/bin:$PATH
+          sed -i 's/condemned/wolfenstein/g; s/CCO_/WOLF_/g' wolfenstein/tools/build_linux.sh
           bash wolfenstein/tools/build_linux.sh
 
       - name: Upload NRO Artifact
