@@ -22,7 +22,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            clang-19 lld-19 cmake ninja-build python3 python3-pip git wget curl unzip libx11-xcb1 libwayland-client0
+            clang-19 lld-19 cmake ninja-build python3 python3-pip git wget curl unzip ca-certificates libx11-xcb1 libwayland-client0
 
       - name: Install deko3d
         run: |
@@ -90,7 +90,7 @@ jobs:
       - name: Run ReXGlue Static Codegen
         run: |
           echo "Downloading ReXGlue prebuilt toolkit..."
-          wget -q https://github.com/rexglue/rexglue-sdk/releases/download/v0.10.1/rexglue-sdk-0.10.1-linux-amd64.zip -O /tmp/rexglue.zip
+          curl -fSL https://github.com/rexglue/rexglue-sdk/releases/download/v0.10.1/rexglue-sdk-0.10.1-linux-amd64.zip -o /tmp/rexglue.zip
           unzip -q -o /tmp/rexglue.zip "linux-amd64/bin/*" "linux-amd64/lib/*" -d /tmp/rexglue
           chmod +x /tmp/rexglue/linux-amd64/bin/rexglue
 
@@ -100,30 +100,30 @@ jobs:
           RECOMP="$ROOT/wolfenstein/recomp"
 
           mkdir -p "$RECOMP"
-          cat << 'TOML' > "$RECOMP/wolfenstein_functions.toml"
-          [functions]
-          0x829FEE60 = { size = 0x20 }
-          0x8221C768 = { size = 0x10 }
-          0x8221C778 = { size = 0x14 }
-          0x8221C78C = { size = 0x28 }
-          0x8221C7B4 = { size = 0x40 }
-          0x8226D790 = { size = 0x20 }
-          0x82362620 = { size = 0x20 }
-          0x826EAC38 = { size = 0x8 }
-          0x826EAC40 = { size = 0x20 }
-          TOML
+          cat << 'EOF_FUNCS' > "$RECOMP/wolfenstein_functions.toml"
+[functions]
+0x829FEE60 = { size = 0x20 }
+0x8221C768 = { size = 0x10 }
+0x8221C778 = { size = 0x14 }
+0x8221C78C = { size = 0x28 }
+0x8221C7B4 = { size = 0x40 }
+0x8226D790 = { size = 0x20 }
+0x82362620 = { size = 0x20 }
+0x826EAC38 = { size = 0x8 }
+0x826EAC40 = { size = 0x20 }
+EOF_FUNCS
 
-          cat << TOML > "$RECOMP/wolfenstein_manifest.toml"
-          [project]
-          name = "wolfenstein"
-          sdk_version = "0.10.1"
-          game_root = "$GAME_DIR"
+          cat << EOF_MANIFEST > "$RECOMP/wolfenstein_manifest.toml"
+[project]
+name = "wolfenstein"
+sdk_version = "0.10.1"
+game_root = "$GAME_DIR"
 
-          [entrypoint]
-          file_path = "$XEX"
-          out_directory_path = "$RECOMP/generated/default"
-          includes = ["wolfenstein_functions.toml"]
-          TOML
+[entrypoint]
+file_path = "$XEX"
+out_directory_path = "$RECOMP/generated/default"
+includes = ["wolfenstein_functions.toml"]
+EOF_MANIFEST
 
           export LD_LIBRARY_PATH="/tmp/rexglue/linux-amd64/lib:${LD_LIBRARY_PATH:-}"
           cd "$RECOMP"
