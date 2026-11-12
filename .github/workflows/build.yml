@@ -73,6 +73,12 @@ jobs:
           PY_EOF
           sha256sum game/default.xex
 
+      - name: Make the Homebrew Menu icon from default.xex
+        run: |
+          # The title image inside default.xex, with the name under it (never committed: assets/ is ignored).
+          python3 -m pip install --quiet pillow cryptography
+          python3 wolfenstein/tools/make_icon.py game/default.xex wolfenstein/assets/icon.jpg
+
       - name: Run ReXGlue Static Codegen
         run: |
           echo "Downloading ReXGlue prebuilt toolkit..."

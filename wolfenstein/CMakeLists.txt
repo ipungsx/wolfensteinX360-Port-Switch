@@ -65,7 +65,7 @@ if(REXGLUE_PLATFORM_SWITCH)
     message(STATUS "wolfenstein: icon ${WOLF_ICON}")
     rexglue_switch_add_nro(wolfenstein
         NAME "Wolfenstein"
-        AUTHOR "wolfenstein-nx"
+        AUTHOR "ipungsx"
         VERSION "${WOLF_VERSION}"
         ICON "${WOLF_ICON}")
 endif()
