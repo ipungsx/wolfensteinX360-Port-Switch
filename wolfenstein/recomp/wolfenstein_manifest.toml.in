@@ -1,0 +1,12 @@
+# ReXGlue manifest for Wolfenstein (2009, Xbox 360, retail default.xex, sha256 100eb52bcefc4582...).
+# tools/codegen.sh fills in the paths; CI (.github/workflows/build.yml) writes its own copy for v0.10.1.
+
+[project]
+name = "wolfenstein"
+sdk_version = "0.10.0"
+game_root = "@GAME@"
+
+[entrypoint]
+file_path = "@XEX@"
+out_directory_path = "generated/default"
+includes = ["wolfenstein_functions.toml"]

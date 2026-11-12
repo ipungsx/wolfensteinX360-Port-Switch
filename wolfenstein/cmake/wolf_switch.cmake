@@ -1,4 +1,4 @@
-# wolf_switch.cmake - the recompiled tree and the SDK for the Condemned build (from ds2-nx's ds2_switch.cmake).
+# wolf_switch.cmake - the recompiled tree and the SDK for the Wolfenstein build (from ds2-nx's ds2_switch.cmake).
 #
 #   WOLF_GEN_DIR   generated/default of tools/codegen.sh (made from YOUR default.xex; never committed)
 #   REXSDK_DIR    this repository's sdk/ (rexglue-sdk-nx, with sdk-patches/ applied)

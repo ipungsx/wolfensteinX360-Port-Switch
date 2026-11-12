@@ -1,4 +1,4 @@
-# wolfenstein - Condemned: Criminal Origins (Xbox 360) on the Nintendo Switch, as a homebrew NRO.
+# wolfenstein - Wolfenstein (2009, Xbox 360) on the Nintendo Switch, as a homebrew NRO.
 #
 # Modelled on ds2-nx (https://github.com/VasilkovND/ds2-nx). Unlike Dead Space 2, no recompiled tree of this game
 # exists anywhere: tools/codegen.sh generates it from YOUR default.xex with ReXGlue v0.10.0 (recomp/).
@@ -64,7 +64,7 @@ if(REXGLUE_PLATFORM_SWITCH)
     endif()
     message(STATUS "wolfenstein: icon ${WOLF_ICON}")
     rexglue_switch_add_nro(wolfenstein
-        NAME "Condemned: Criminal Origins"
+        NAME "Wolfenstein"
         AUTHOR "wolfenstein-nx"
         VERSION "${WOLF_VERSION}"
         ICON "${WOLF_ICON}")

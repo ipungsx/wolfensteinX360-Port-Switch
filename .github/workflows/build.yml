@@ -16,21 +16,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Porting Source Code
-        run: |
-          echo "Cloning port structure..."
-          git clone --recursive https://github.com/ipungsx/condemnedCOx360-Port-Switch.git port-source
-          mkdir -p wolfenstein shaders tools toolchain
-          cp -r port-source/shaders/* shaders/
-          cp -r port-source/toolchain/* toolchain/
-          cp -r port-source/tools/* tools/
-          cp -r port-source/condemned/* wolfenstein/
-
-          sed -i 's/condemned/wolfenstein/g; s/CONDEMNED/WOLFENSTEIN/g; s/cco_/wolf_/g; s/CCO_/WOLF_/g' wolfenstein/CMakeLists.txt wolfenstein/cmake/*.cmake || true
-          sed -i 's/condemned/wolfenstein/g; s/cco_/wolf_/g; s/CCO_/WOLF_/g; s/cco::/wolf::/g' wolfenstein/src/*.* || true
-          mv wolfenstein/cmake/cco_switch.cmake wolfenstein/cmake/wolf_switch.cmake 2>/dev/null || true
-          python3 -c "import os, glob; [os.rename(f, f.replace('/cco_', '/wolf_')) for f in glob.glob('wolfenstein/src/cco_*')]"
-          sed -i 's/condemned_pch.h/wolfenstein_pch.h/g' wolfenstein/tools/prepare_tree.py wolfenstein/tools/make_nx_pch.py || true
+      # The port source (wolfenstein/, shaders/, tools/, toolchain/) is in this repository: it started as
+      # condemnedCOx360-Port-Switch, renamed, and is now Wolfenstein's own.
 
       - name: Setup ReXGlue NX SDK
         run: |
@@ -99,7 +86,7 @@ jobs:
           RECOMP="$ROOT/wolfenstein/recomp"
 
           mkdir -p "$RECOMP"
-          python3 -c "open('$RECOMP/wolfenstein_functions.toml', 'w').write('''[functions]\n0x829FEE60 = { size = 0x20 }\n0x8221C768 = { size = 0x10 }\n0x8221C778 = { size = 0x14 }\n0x8221C78C = { size = 0x28 }\n0x8221C7B4 = { size = 0x40 }\n0x8226D790 = { size = 0x20 }\n0x82362620 = { size = 0x20 }\n0x826EAC38 = { size = 0x8 }\n0x826EAC40 = { size = 0x20 }\n''')"
+          # wolfenstein_functions.toml is in the repository (wolfenstein/recomp/).
 
           python3 -c "open('$RECOMP/wolfenstein_manifest.toml', 'w').write('''[project]\nname = \"wolfenstein\"\nsdk_version = \"0.10.1\"\ngame_root = \"$GAME_DIR\"\n\n[entrypoint]\nfile_path = \"$XEX\"\nout_directory_path = \"$RECOMP/generated/default\"\nincludes = [\"wolfenstein_functions.toml\"]\n''')"
 
@@ -149,8 +136,6 @@ jobs:
           export PATH=$DEVKITPRO/devkitA64/bin:$DEVKITPRO/tools/bin:$PATH
           git config --global --add safe.directory "*" || true
 
-          # Build NRO
-          sed -i 's/condemned/wolfenstein/g; s/CCO_/WOLF_/g' wolfenstein/tools/build_linux.sh
           # Re-stamp patches so git is never invoked in container
           mkdir -p wolfenstein/out
           cat wolfenstein/sdk-patches/*.patch | sha256sum | cut -d' ' -f1 > wolfenstein/out/sdk-patches.stamp

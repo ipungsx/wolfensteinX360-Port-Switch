@@ -1,8 +1,8 @@
 // wolfenstein - collects the game's shaders as it creates them, for the shader library.
 //
 // Why: the deko3d renderer draws with shaders translated ahead of time (XenosRecomp -> HLSL -> SPIR-V), found
-// by a fingerprint of each shader's container. Condemned keeps its shaders inside the
-// LithTech archives (Layer0/1.Arch00), not as raw containers: a scan of the archives finds none. Every shader, however, goes through the XDK's
+// by a fingerprint of each shader's container. Wolfenstein keeps its shaders packed (base360/shaders.pk4, the
+// level packs), not as raw containers on the disc. Every shader, however, goes through the XDK's
 // D3DDevice_CreateVertexShader / D3DDevice_CreatePixelShader with its container already decompressed in
 // guest memory (r3 = pFunction). Wrapping those two functions catches every shader the game really uses,
 // whatever its archive format, and the container is exactly what XenosRecomp reads.
@@ -111,23 +111,31 @@ void Registrar(PPCContext& ctx, uint32_t container, const rex::x360::EntradaShad
 
 }  // namespace
 
-// D3DDevice_CreateVertexShader (XDK 2005): found by its shape, the same as DS2's 0x82220568 (allocates the
-// object, 592 bytes cleared, copies the microcode with 0x826BC528, then the physical part with lis r4,0xA580).
-REX_EXTERN(__imp__sub_826D2780);
-REX_EXTERN(sub_826D2780) {
+// Wolfenstein's default.xex (sha256 100eb52b...) links a later XDK than Condemned's, so the two functions are
+// elsewhere and look a little different (Condemned's were 0x826D2780 and 0x826D25F0, which are not functions in
+// this XEX at all). Both are siblings at 0x824D3xxx, near the rest of D3D, and share one shape: an optional
+// callback (a global at 0x82EC59A8 / 0x82EC59AC), then flags, virtualSize and physicalSize read from r3, the
+// object allocated with lis r4,0x2480 and the virtual part copied after its header, the physical part allocated
+// with lis r4,0xB580 and copied from container + virtualSize, then an init call that writes the resource type.
+
+// D3DDevice_CreateVertexShader: 872-byte header cleared (memset), resource type 6 (D3DRTYPE_VERTEXSHADER) written
+// by sub_824D3398, which keeps the physical part at offset 32. Returns the object in r3.
+REX_EXTERN(__imp__sub_824D3490);
+REX_EXTERN(sub_824D3490) {
   const uint32_t container = ctx.r3.u32;
   const rex::x360::EntradaShader* entrada = Entrada(base, container);
   Dump(base, container, "vs", !entrada);
-  __imp__sub_826D2780(ctx, base);
+  __imp__sub_824D3490(ctx, base);
   Registrar(ctx, container, entrada);
 }
 
-// D3DDevice_CreatePixelShader (XDK 2005): same shape as DS2's 0x822201C0 (52-byte object, lis r4,0xB580).
-REX_EXTERN(__imp__sub_826D25F0);
-REX_EXTERN(sub_826D25F0) {
+// D3DDevice_CreatePixelShader: 40-byte header cleared, resource type 7 (D3DRTYPE_PIXELSHADER) written by the leaf
+// sub_824D19C0, which keeps the physical part at offset 24 and leaves r3 = the object.
+REX_EXTERN(__imp__sub_824D32A8);
+REX_EXTERN(sub_824D32A8) {
   const uint32_t container = ctx.r3.u32;
   const rex::x360::EntradaShader* entrada = Entrada(base, container);
   Dump(base, container, "ps", !entrada);
-  __imp__sub_826D25F0(ctx, base);
+  __imp__sub_824D32A8(ctx, base);
   Registrar(ctx, container, entrada);
 }

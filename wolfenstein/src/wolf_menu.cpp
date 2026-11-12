@@ -159,7 +159,7 @@ std::string Relleno(std::string s, size_t ancho) {
 void Pintar(const Estado& e) {
   const auto& filas = Filas();
   std::vector<std::string> lineas;
-  lineas.push_back("\x02" "CONDEMNED: CRIMINAL ORIGINS - SETTINGS");
+  lineas.push_back("\x02" "WOLFENSTEIN - SETTINGS");
   lineas.push_back("");
   for (size_t i = 0; i < filas.size(); ++i) {
     const Fila& f = filas[i];
@@ -178,7 +178,7 @@ void Pintar(const Estado& e) {
 bool Guardar() {
   FILE* f = std::fopen(Fichero().string().c_str(), "w");
   if (!f) return false;
-  bool ok = std::fprintf(f, "# wolfenstein-nx: the options menu's choices (ZL + ZR + Minus). Read at start, over cco.toml.\n") > 0;
+  bool ok = std::fprintf(f, "# wolfenstein-nx: the options menu's choices (ZL + ZR + Minus). Read at start, over wolf.toml.\n") > 0;
   for (const Fila& fila : Filas()) {
     const size_t v = std::min(fila.Indice(), fila.valores.size() - 1);
     ok = std::fprintf(f, "%s = %s\n", fila.cvar, fila.valores[v].c_str()) > 0 && ok;
@@ -196,7 +196,7 @@ bool Filtro(size_t ranura, uint64_t botones) {
     if ((botones & kCombinacion) != kCombinacion || !(nuevos & kCombinacion)) return false;
     e.abierto = true;
     e.aviso.clear();
-    REXLOG_INFO("cco: menu de opciones abierto");
+    REXLOG_INFO("wolf: menu de opciones abierto");
     Pintar(e);
     return true;
   }
@@ -204,7 +204,7 @@ bool Filtro(size_t ranura, uint64_t botones) {
   if (nuevos & kCerrar) {
     e.abierto = false;
     rex::ui::FijarSuperposicion({});
-    REXLOG_INFO("cco: menu de opciones cerrado");
+    REXLOG_INFO("wolf: menu de opciones cerrado");
     return true;
   }
   if (nuevos & (kArriba | kAbajo)) {
@@ -222,14 +222,14 @@ bool Filtro(size_t ranura, uint64_t botones) {
       } else {
         f.aplicar(nuevo);
       }
-      REXLOG_INFO("cco: opcion {} = {}", f.nombre, f.textos[nuevo]);
+      REXLOG_INFO("wolf: opcion {} = {}", f.nombre, f.textos[nuevo]);
     }
     e.aviso = f.al_reiniciar ? "SAVE (A) AND RESTART THE GAME FOR THIS ONE" : "";
     Pintar(e);
   } else if (nuevos & kAceptar) {
     const bool ok = Guardar();
     e.aviso = ok ? "SAVED" : "COULD NOT SAVE (SD CARD?)";
-    REXLOG_INFO("cco: opciones guardadas en {} ({})", Fichero().string(), ok ? "ok" : "FALLO");
+    REXLOG_INFO("wolf: opciones guardadas en {} ({})", Fichero().string(), ok ? "ok" : "FALLO");
     Pintar(e);
   }
   return true;  // the game does not see the controller while the menu is open
@@ -258,7 +258,7 @@ void CargarOpciones() {
   std::error_code ec;
   if (!std::filesystem::exists(Fichero(), ec)) return;
   rex::cvar::LoadConfig(Fichero());
-  REXLOG_INFO("cco: opciones de {} (GPU portatil {} MHz, anisotropico {}, FXAA {}, grano {}, luz volumetrica {}, "
+  REXLOG_INFO("wolf: opciones de {} (GPU portatil {} MHz, anisotropico {}, FXAA {}, grano {}, luz volumetrica {}, "
               "brillo {}, gamma {})",
               Fichero().string(), REXCVAR_GET(wolf_gpu_portatil_mhz), REXCVAR_GET(nfsmw_nativo_anisotropico),
               REXCVAR_GET(wolf_fxaa), REXCVAR_GET(wolf_grano_pelicula), REXCVAR_GET(wolf_luz_volumetrica),
@@ -267,7 +267,7 @@ void CargarOpciones() {
 
 void Instalar() {
   rex::input::FijarFiltroMando(&Filtro);
-  REXLOG_INFO("cco: menu de opciones con ZL + ZR + Menos");
+  REXLOG_INFO("wolf: menu de opciones con ZL + ZR + Menos");
 }
 
 rex::x360::RenderHooks& Hooks() {

@@ -6,14 +6,14 @@ reached through a pointer (vtable thunks, single-blr stubs, C++ static initializ
 SEH funclets) stay in gaps between detected functions, and the game dies at run time with
 "Call to invalid or unregistered function at guest address ...". Run 1 on hardware died that way at 0x83104D58.
 
-    find_gap_functions.py <generated/default> <.text section dump> <text base hex> > recomp/condemned_leaf_functions.toml
+    find_gap_functions.py <generated/default> <.text section dump> <text base hex> > recomp/wolfenstein_leaf_functions.toml
 
 The .text dump comes from the codegen tool run with REX_DUMP_SECTIONS=<dir> (tools/rexglue-dump-sections.patch,
 applied by tools/codegen.sh).
 Each gap is split after every terminal instruction (blr, bctr, b); gaps holding SEH scope tables (pointers to
 __C_specific_handler's thunk), switch tables and blocks that do not decode as plausible code are skipped.
 After a codegen run with the list, pieces that branch into each other are merged and pieces that branch into the
-middle of another function are dropped (see the header of recomp/condemned_leaf_functions.toml).
+middle of another function are dropped (see the header of recomp/wolfenstein_leaf_functions.toml).
 """
 import collections, glob, os, re, struct, sys
 

@@ -10,7 +10,7 @@ class Runtime;
 
 namespace wolf::menu {
 
-// The saved choices (wolf_opciones.toml next to the NRO), applied over cco.toml. Called before the cvars are final:
+// The saved choices (wolf_opciones.toml next to the NRO), applied over wolf.toml. Called before the cvars are final:
 // the GPU clock and the texture filtering only take effect at start.
 void CargarOpciones();
 

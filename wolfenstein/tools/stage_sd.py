@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Extract your Condemned: Criminal Origins (Xbox 360) ISO into the folder the NRO reads.
+"""Extract your Wolfenstein (2009, Xbox 360) ISO into the folder the NRO reads.
 
-    python3 condemned/tools/stage_sd.py "Condemned Criminal Origins.iso" -o game
+    python3 wolfenstein/tools/stage_sd.py "Wolfenstein.iso" -o game
 
-Writes <out>/default.xex, default.archcfg, autoexec.cfg, Layer0.Arch00, Layer1.Arch00 and StartupAssets/, checks
-default.xex against the one this port's code was generated from, and can be stopped and run again (it resumes
-partial files). Copy the folder to sdmc:/switch/condemned-nx/game/.
+Writes the whole disc to <out>/ (default.xex, wolfmp.xex, base/, base360/, ...), checks default.xex against the
+one this port's code was generated from, and can be stopped and run again (it resumes partial files). Copy the
+folder to sdmc:/switch/wolfenstein/game/.
 
 The image is XGD2 (the game partition starts at 0xFD90000); the file system is XDVDFS.
 """
@@ -15,8 +15,8 @@ XGD_OFFSETS = (0xFD90000, 0x2080000, 0x18300000, 0)  # XGD2, XGD3, XGD1, plain X
 SECTOR = 2048
 MAGIC = b"MICROSOFT*XBOX*MEDIA"
 
-# default.xex the recompiled code matches (retail, Title ID 534507D2, version 0.0.0.2, 2005-10-15).
-XEX_SHA256 = "9d2dbd7a709b68f587e59564819315f3955585b91a533ddae241cc832da59fcf"
+# default.xex the recompiled code matches (retail; the one build.yml generates the code from).
+XEX_SHA256 = "100eb52bcefc45822f8cd998217a6cd0a0c1e56e670c64fd3c3922e135ff4445"
 
 
 def find_base(f):
@@ -72,9 +72,9 @@ def main():
                 print(f"{z:>12} {n}")
             return
         names = {n.lower() for n, _, _ in files}
-        for need in ("default.xex", "layer0.arch00", "layer1.arch00"):
+        for need in ("default.xex", "base360/assets.pk4", "base360/shaders.pk4"):
             if need not in names:
-                sys.exit(f"{need} is not on this disc: is it Condemned: Criminal Origins?")
+                sys.exit(f"{need} is not on this disc: is it Wolfenstein (2009)?")
         for n, start, length in sorted(files, key=lambda x: x[2]):
             dst = os.path.join(a.out, *n.split("/"))
             os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -98,7 +98,7 @@ def main():
     if digest != XEX_SHA256:
         print(f"warning: default.xex sha256 {digest[:16]}... is not the one this port was generated from "
               f"({XEX_SHA256[:16]}...). Regenerate the code from it (tools/codegen.sh) or use the retail disc.")
-    print(f"Ready: {a.out} ({len(files)} files). Copy it to sdmc:/switch/condemned-nx/game/")
+    print(f"Ready: {a.out} ({len(files)} files). Copy it to sdmc:/switch/wolfenstein/game/")
 
 
 if __name__ == "__main__":

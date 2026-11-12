@@ -1,0 +1,12 @@
+# Function boundaries the analysis of Wolfenstein's default.xex needs (until now written inline by build.yml).
+# Condemned's own lists (recomp/condemned_*.toml in condemned-nx) are Condemned addresses and do not apply here.
+[functions]
+0x829FEE60 = { size = 0x20 }
+0x8221C768 = { size = 0x10 }
+0x8221C778 = { size = 0x14 }
+0x8221C78C = { size = 0x28 }
+0x8221C7B4 = { size = 0x40 }
+0x8226D790 = { size = 0x20 }
+0x82362620 = { size = 0x20 }
+0x826EAC38 = { size = 0x8 }
+0x826EAC40 = { size = 0x20 }

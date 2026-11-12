@@ -1,12 +1,12 @@
-// wolfenstein - Condemned: Criminal Origins (Xbox 360) on the Nintendo Switch.
+// wolfenstein - Wolfenstein (2009, Xbox 360) on the Nintendo Switch.
 //
-// Based on ds2-nx's deadspace2/src/ds2_app.h (itself from halo3-nx).
+// From condemned-nx's cco_app.h (itself from ds2-nx and halo3-nx).
 //
-// Where the game is, next to the NRO (sdmc:/switch/wolfenstein-nx/ on the console):
-//   game/     the extracted disc: default.xex, default.archcfg, autoexec.cfg, Layer0.Arch00, Layer1.Arch00,
-//             StartupAssets/   (tools/stage_sd.py makes it from your ISO)
+// Where the game is, next to the NRO (sdmc:/switch/wolfenstein/ on the console):
+//   game/     the whole extracted disc: default.xex, wolfmp.xex, base/, base360/ (id Tech 4: .pk4, .mpk and
+//             .spk packs, .bik videos)   (tools/stage_sd.py or extract-xiso makes it from your ISO)
 //
-// One disc, no title update: the recompiled code is the retail default.xex (Title ID 534507D2, version 0.0.0.2).
+// One disc, no title update: the recompiled code is the retail default.xex (sha256 100eb52bcefc4582...).
 
 #pragma once
 
@@ -42,12 +42,12 @@ REXCVAR_DEFINE_INT32(wolf_gpu_portatil_mhz, 460, "CCO",
 
 REXCVAR_DEFINE_STRING(wolf_game_dir, "", "CCO", "Extracted disc folder. Empty: game/ next to the executable.");
 
-class CcoApp : public rex::ReXApp {
+class WolfApp : public rex::ReXApp {
  public:
   using rex::ReXApp::ReXApp;
 
   static std::unique_ptr<rex::ui::WindowedApp> Create(rex::ui::WindowedAppContext& ctx) {
-    return std::unique_ptr<CcoApp>(new CcoApp(ctx, "cco", PPCImageConfig));
+    return std::unique_ptr<WolfApp>(new WolfApp(ctx, "wolf", PPCImageConfig));
   }
 
  protected:
@@ -78,7 +78,7 @@ class CcoApp : public rex::ReXApp {
 
   void OnPostInitLogging() override {
     wolf::cpu::InformarSistema();
-    wolf::menu::CargarOpciones();  // the options menu's saved choices, over cco.toml (before the cvars are final)
+    wolf::menu::CargarOpciones();  // the options menu's saved choices, over wolf.toml (before the cvars are final)
     DefaultFlag("input_vibracion", "true");
     DefaultFlag("input_vibracion_fuerza", "0.5");
 #if !WOLF_DEKO3D
@@ -89,10 +89,11 @@ class CcoApp : public rex::ReXApp {
   void OnLoadXexImage(std::string& xex_image) override {
     std::error_code ec;
     const auto root = game_data_root();
-    for (const char* f : {"Layer0.Arch00", "Layer1.Arch00", "default.archcfg"}) {
+    // A few files only the whole disc has (Condemned's check looked for its LithTech archives here).
+    for (const char* f : {"base360/assets.pk4", "base360/shaders.pk4", "base360/maps/game/global/global.spk"}) {
       if (!std::filesystem::exists(root / f, ec)) {
         Fail(std::string("wolfenstein: ") + f + " is missing from " + root.string() +
-             " (extract the whole disc with tools/stage_sd.py)");
+             " (extract the whole disc with tools/stage_sd.py or extract-xiso)");
       }
     }
     REXLOG_INFO("wolfenstein: disc at {}; loading {}", root.string(), xex_image);
