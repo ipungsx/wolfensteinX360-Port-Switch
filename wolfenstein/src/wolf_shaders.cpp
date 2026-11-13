@@ -109,6 +109,8 @@ const char* Leer(const ds::Shader& shader, EntradaShader& e) {
       // skinned meshes with a second and third stream (BLENDWEIGHT1/2, BLENDINDICES1/2, POSITION2). As an attribute
       // it was dropped (cause 22) and the shader read a storage buffer never bound: the GPU faulted.
       if (rex::x360::UbicacionDeUso(elemento.uso, elemento.indice_uso) < 0) elemento.manual = true;
+      // NORMAL, TANGENT, BINORMAL: packed k_10_11_11 in Wolfenstein, decoded by dsVfetch (shader_recompiler.cpp).
+      if (elemento.uso == 3 || elemento.uso == 6 || elemento.uso == 7) elemento.manual = true;
       elemento.redondeado = (w1 >> 15) & 0x1;
       e.elementos.push_back(elemento);
       for (size_t j = 0; j < 3; ++j) e.microcodigo[size_t(elemento.instruccion) * 3 + j] &= kFetchConserva[j];

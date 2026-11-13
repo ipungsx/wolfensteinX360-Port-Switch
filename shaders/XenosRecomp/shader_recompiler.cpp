@@ -204,6 +204,13 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
     for (auto& usageLocation : USAGE_LOCATIONS)
         if (usageLocation.usage == findResult->second.usage && usageLocation.usageIndex == findResult->second.usageIndex)
             sinUbicacion = false;
+    // Wolfenstein: NORMAL (3), TANGENT (6) and BINORMAL (7) are read by the shader too. id Tech packs them as
+    // k_10_11_11 (format 16), which no deko3d vertex attribute decodes into the shaders' float4 inputs: as attributes
+    // every world surface was rejected ("formato de vertice todavia no soportado", cause 316) and walls and models were
+    // missing. dsVfetch decodes any format. Keep in step with wolfenstein/src/wolf_shaders.cpp.
+    const uint32_t usoLeido = uint32_t(findResult->second.usage);
+    if (usoLeido == 3 || usoLeido == 6 || usoLeido == 7)
+        sinUbicacion = true;
     if (instr.srcRegister != 0 || instr.srcSwizzle != 0 || sinUbicacion)
     {
         usaLecturaManual = true;
@@ -1244,6 +1251,8 @@ float4 dsVfetch(uint k, float indiceReal, bool redondeado)
     uint4 bits;
     if (formato == 6)        { v = w.xxxx >> uint4(0, 8, 16, 24); bits = uint4(8, 8, 8, 8); n = 4; }
     else if (formato == 7)   { v = w.xxxx >> uint4(0, 10, 20, 30); bits = uint4(10, 10, 10, 2); n = 4; }
+    else if (formato == 16)  { v = w.xxxx >> uint4(0, 11, 22, 0); bits = uint4(11, 11, 10, 10); n = 3; }  // k_10_11_11
+    else if (formato == 17)  { v = w.xxxx >> uint4(0, 10, 21, 0); bits = uint4(10, 11, 11, 11); n = 3; }  // k_11_11_10
     else if (formato == 25)  { v = w.xxxx >> uint4(0, 16, 0, 0); bits = uint4(16, 16, 16, 16); n = 2; }
     else if (formato == 26)  { v = w.xxyy >> uint4(0, 16, 0, 16); bits = uint4(16, 16, 16, 16); n = 4; }
     else                     { v = w; bits = uint4(32, 32, 32, 32); n = formato == 33 ? 1u : formato == 34 ? 2u : 4u; }
