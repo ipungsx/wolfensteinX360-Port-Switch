@@ -1,0 +1,40 @@
+name: Publish NRO to the nro-build branch
+
+# Copies the NRO of a finished build (the run id in .github/publish-run-id) to the nro-build branch, so it can be
+# fetched with git where Actions artifact storage is not reachable. Runs when that file changes.
+on:
+  push:
+    branches: [wolfenstein-own-source]
+    paths: ['.github/publish-run-id']
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the run id
+        id: rid
+        run: echo "id=$(tr -d '[:space:]' < .github/publish-run-id)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: wolfenstein-switch-nro
+          run-id: ${{ steps.rid.outputs.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: pub
+
+      - name: Push to nro-build
+        run: |
+          cd pub
+          ls -la
+          sha256sum wolfenstein.nro | tee wolfenstein.nro.sha256
+          git init -q -b nro-build
+          git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+            commit -q -m "wolfenstein.nro from run ${{ steps.rid.outputs.id }}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" nro-build
