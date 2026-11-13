@@ -47,7 +47,10 @@ set(WOLF_GUEST_SOURCES ${GENERATED_SOURCES})
 set_source_files_properties(${WOLF_GUEST_SOURCES} PROPERTIES COMPILE_OPTIONS "${REXGLUE_RECOMP_OPTIONS}")
 # wolfenstein_register.cpp is one function of ~92,000 SetFunction calls, run once at boot: GCC at -O3 spent over an
 # hour on it. Unoptimized it builds in minutes and costs nothing at run time.
-set_property(SOURCE "${WOLF_TREE}/wolfenstein_register.cpp" APPEND PROPERTY COMPILE_OPTIONS -O0)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # Clang refuses a PCH built with other optimization flags (__OPTIMIZE__ mismatch): -O0 is for GCC only.
+    set_property(SOURCE "${WOLF_TREE}/wolfenstein_register.cpp" APPEND PROPERTY COMPILE_OPTIONS -O0)
+endif()
 list(LENGTH WOLF_GUEST_SOURCES _wolf_n)
 message(STATUS "wolfenstein: ${_wolf_n} recompiled sources from ${WOLF_GEN_DIR}")
 

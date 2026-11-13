@@ -94,7 +94,7 @@ jobs:
           mkdir -p "$RECOMP"
           # wolfenstein_functions.toml is in the repository (wolfenstein/recomp/).
 
-          python3 -c "open('$RECOMP/wolfenstein_manifest.toml', 'w').write('''[project]\nname = \"wolfenstein\"\nsdk_version = \"0.10.1\"\ngame_root = \"$GAME_DIR\"\n\n[entrypoint]\nfile_path = \"$XEX\"\nout_directory_path = \"$RECOMP/generated/default\"\nincludes = [\"wolfenstein_functions.toml\"]\n''')"
+          python3 -c "open('$RECOMP/wolfenstein_manifest.toml', 'w').write('''[project]\nname = \"wolfenstein\"\nsdk_version = \"0.10.1\"\ngame_root = \"$GAME_DIR\"\n\n[entrypoint]\nfile_path = \"$XEX\"\nout_directory_path = \"$RECOMP/generated/default\"\nincludes = [\"wolfenstein_functions.toml\", \"wolfenstein_leaf_functions.toml\"]\n''')"
 
           export LD_LIBRARY_PATH="/tmp/rexglue/linux-amd64/lib:${LD_LIBRARY_PATH:-}"
           cd "$RECOMP"

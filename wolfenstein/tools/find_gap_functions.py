@@ -2,98 +2,127 @@
 """Find the functions ReXGlue's analysis left in gaps between functions, and list them for the manifest.
 
 The analysis finds functions from .pdata, calls and branches. Leaf functions with no .pdata entry that are only
-reached through a pointer (vtable thunks, single-blr stubs, C++ static initializers run from the constructor table,
-SEH funclets) stay in gaps between detected functions, and the game dies at run time with
-"Call to invalid or unregistered function at guest address ...". Run 1 on hardware died that way at 0x83104D58.
+reached through a pointer (vtable thunks, id Tech's byte-swap helpers behind BigShort/LittleLong, static initializers)
+stay in gaps between detected functions, and the game dies at run time with "Call to invalid or unregistered function
+at guest address ...". Wolfenstein died that way at 0x82703B40 (ShortSwap) in the first Linux test run.
 
-    find_gap_functions.py <generated/default> <.text section dump> <text base hex> > recomp/wolfenstein_leaf_functions.toml
+    find_gap_functions.py <generated/default> <default.xex> > recomp/wolfenstein_leaf_functions.toml
 
-The .text dump comes from the codegen tool run with REX_DUMP_SECTIONS=<dir> (tools/rexglue-dump-sections.patch,
-applied by tools/codegen.sh).
-Each gap is split after every terminal instruction (blr, bctr, b); gaps holding SEH scope tables (pointers to
-__C_specific_handler's thunk), switch tables and blocks that do not decode as plausible code are skipped.
-After a codegen run with the list, pieces that branch into each other are merged and pieces that branch into the
-middle of another function are dropped (see the header of recomp/wolfenstein_leaf_functions.toml).
+Run it on the codegen output made WITHOUT the leaf list (an empty recomp/wolfenstein_leaf_functions.toml), so the
+gaps are the analysis' own. The code section is read straight from default.xex (make_icon.py's XEX reader).
+
+How a gap becomes functions:
+  - A function's extent in the generated code is its last instruction or its last loc_ label, whichever is further
+    (counting instruction comments alone undercounts some VMX128 functions and puts their tails in "gaps").
+  - Inside a gap, a piece starts at the first non-zero word and ends at a blr, bctr or b once no forward branch
+    of the piece reaches further: loops with an inner b stay one function.
+  - Dropped: pieces that do not decode as plausible code, pieces holding two or more code addresses (switch and
+    scope tables), and pieces that branch into the middle of another function (they are chunks of it, not
+    functions; tail calls to a function start are fine).
 """
-import collections, glob, os, re, struct, sys
+import glob, os, re, struct, sys
 
-gen, text_path, base = sys.argv[1], sys.argv[2], int(sys.argv[3], 16)
-HANDLER_LO, HANDLER_HI = 0x82170000, 0x82174000  # .xidata import thunks (__C_specific_handler lives there)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from make_icon import xex_image  # noqa: E402
 
-sizes, ins = {}, re.compile(r"^\t// [a-z]")
-for fn in glob.glob(os.path.join(gen, "*_recomp.*.cpp")):
-    cur, n = None, 0
-    for line in open(fn, errors="replace"):
-        if line.startswith("DEFINE_REX_FUNC("):
-            cur, n = re.match(r"DEFINE_REX_FUNC\((\w+)\)", line).group(1), 0
-            continue
-        if cur and ins.match(line):
-            n += 1
-        if cur and line.startswith("}"):
-            sizes[cur], cur = n, None
-reg = {}
-for fn in glob.glob(os.path.join(gen, "*_register.cpp")):
-    for line in open(fn):
-        m = re.search(r"SetFunction\(0x([0-9A-F]+), (\w+)\)", line)
-        if m:
-            reg[int(m.group(1), 16)] = m.group(2)
-
-text = open(text_path, "rb").read() + b"\0" * 4
-end_text = (base + len(text) - 4) & ~3
-starts = sorted(a for a in reg if base <= a < end_text)
-W = lambda a: struct.unpack_from(">I", text, a - base)[0]
+CODE_LO, CODE_HI = 0x82200000, 0x82C72AF8  # .text and BINK: the "Function table ... code=" range in the log
 
 
-def terminal(w):
-    return w in (0x4E800020, 0x4E800420) or ((w >> 26) == 18 and not (w & 1))
+def extents(gen):
+    out = []
+    for fn in glob.glob(os.path.join(gen, "*_recomp.*.cpp")):
+        cur = None
+        for line in open(fn, errors="replace"):
+            m = re.match(r"DEFINE_REX_FUNC\(sub_([0-9A-F]{8})\)", line)
+            if m:
+                cur, n, last = int(m.group(1), 16), 0, 0
+                continue
+            if cur is None:
+                continue
+            if line.startswith("\t// ") and re.match(r"\t// [a-z]", line):
+                n += 1
+            m = re.match(r"loc_([0-9A-F]{8}):", line.strip())
+            if m:
+                last = max(last, int(m.group(1), 16) + 4)
+            if line.startswith("}"):
+                out.append((cur, max(cur + 4 * n, last)))
+                cur = None
+    return sorted(out)
 
 
-def plausible(w):
-    return w != 0 and (w >> 26) not in (0, 1, 5, 6, 22, 56, 57, 60, 61)
+def main():
+    gen, xex = sys.argv[1], sys.argv[2]
+    image, load, _ = xex_image(open(xex, "rb").read())
+    text = image[CODE_LO - load:CODE_HI - load] + b"\0" * 8
+    W = lambda a: struct.unpack_from(">I", text, a - CODE_LO)[0]
 
+    def sext(v, bits):
+        return v - (1 << bits) if v & (1 << (bits - 1)) else v
 
-new, skipped = [], collections.Counter()
-for i, a in enumerate(starts):
-    n = sizes.get(reg[a])
-    if n is None:
-        continue
-    end, nxt = a + 4 * n, starts[i + 1] if i + 1 < len(starts) else end_text
-    if nxt <= end:
-        continue
-    words = [W(o) for o in range(end, nxt, 4)]
-    if not any(words):
-        continue
-    if any(HANDLER_LO <= w < HANDLER_HI for w in words):
-        skipped["seh-table"] += 1
-        continue
-    # A switch table: code addresses right after the function's bctr. The table and the case code after it belong
-    # to the function before the gap (its size, counted in instructions, leaves them out).
-    if sum(base <= w < end_text for w in words) >= 2:
-        skipped["switch-table"] += 1
-        continue
-    o = end
-    while o < nxt:
-        while o < nxt and W(o) == 0:
-            o += 4
-        if o >= nxt:
-            break
-        s = o
-        while o < nxt and W(o) != 0 and not terminal(W(o)):
-            o += 4
-        if o < nxt and W(o) != 0:
-            o += 4
-        body = [W(x) for x in range(s, o, 4)]
-        if body and all(plausible(w) for w in body) and terminal(body[-1]):
-            new.append((s, o - s))
-        else:
-            skipped["not-code"] += 1
-            while o < nxt and W(o) != 0:
+    def target(o, w):  # relative b/bc: (target, links)
+        op = w >> 26
+        if op == 18 and not (w & 2):
+            return o + sext(w & 0x03FFFFFC, 26), bool(w & 1)
+        if op == 16 and not (w & 2):
+            return o + sext(w & 0xFFFC, 16), bool(w & 1)
+        return None, False
+
+    terminal = lambda w: w in (0x4E800020, 0x4E800420) or ((w >> 26) == 18 and not (w & 1))
+    plausible = lambda w: w != 0 and (w >> 26) not in (0, 1, 5, 6, 22, 56, 57, 60, 61)
+
+    ext = extents(gen)
+    new, skipped = [], {}
+    skip = lambda k: skipped.__setitem__(k, skipped.get(k, 0) + 1)
+    for i, (_, g0) in enumerate(ext):
+        g1 = ext[i + 1][0] if i + 1 < len(ext) else CODE_HI
+        o = g0
+        while o < g1:
+            while o < g1 and W(o) == 0:
                 o += 4
+            if o >= g1:
+                break
+            s, reach, ok = o, o, True
+            while o < g1:
+                w = W(o)
+                if not plausible(w):
+                    ok = False
+                    break
+                t, link = target(o, w)
+                if t is not None and not link and s <= t < g1:
+                    reach = max(reach, t)
+                o += 4
+                if terminal(w) and o > reach:
+                    break
+            words = [W(x) for x in range(s, o, 4)]
+            if ok and words and terminal(words[-1]) and sum(CODE_LO <= x < CODE_HI for x in words) < 2:
+                new.append((s, o - s))
+            else:
+                skip("not-code")
+                while o < g1 and W(o) != 0:
+                    o += 4
 
-print("# Leaf functions and thunks with no .pdata entry that the analysis left in gaps between functions")
-print("# (vtable thunks, single-blr stubs, static initializers, SEH funclets). Generated by")
-print("# tools/find_gap_functions.py from the codegen output and the XEX .text section.")
-print("[functions]")
-for s, l in new:
-    print(f"0x{s:08X} = {{ size = 0x{l:X} }}")
-print(f"{len(new)} functions; skipped {dict(skipped)}", file=sys.stderr)
+    starts = {a for a, _ in ext} | {a for a, _ in new}
+    kept = []
+    for s, size in new:
+        into_other = False
+        for o in range(s, s + size, 4):
+            t, link = target(o, W(o))
+            if t is not None and not link and not (s <= t < s + size) and t not in starts:
+                into_other = True
+                break
+        if into_other:
+            skip("branches-into-another")
+        else:
+            kept.append((s, size))
+
+    print("# Leaf functions and thunks with no .pdata entry that the analysis left in gaps between functions (vtable")
+    print("# thunks, pointer-only helpers such as id Tech's ShortSwap at 0x82703B40, static initializers). Generated by")
+    print("# tools/find_gap_functions.py from a codegen run without this list and default.xex (sha256 100eb52b...).")
+    print("[functions]")
+    for s, size in kept:
+        print(f"0x{s:08X} = {{ size = 0x{size:X} }}")
+    print(f"{len(kept)} functions; skipped {skipped}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

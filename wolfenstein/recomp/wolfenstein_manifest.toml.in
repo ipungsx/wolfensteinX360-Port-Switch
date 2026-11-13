@@ -9,4 +9,4 @@ game_root = "@GAME@"
 [entrypoint]
 file_path = "@XEX@"
 out_directory_path = "generated/default"
-includes = ["wolfenstein_functions.toml"]
+includes = ["wolfenstein_functions.toml", "wolfenstein_leaf_functions.toml"]
