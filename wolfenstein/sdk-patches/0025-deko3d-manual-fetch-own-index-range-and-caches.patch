@@ -1,0 +1,123 @@
+diff --git a/include/rex/x360/deko/render.h b/include/rex/x360/deko/render.h
+index 8f25e6b..3283f28 100644
+--- a/include/rex/x360/deko/render.h
++++ b/include/rex/x360/deko/render.h
+@@ -145,6 +145,10 @@ struct EntradaVerticesDk {
+   };
+   std::vector<Manual> manuales;
+   std::vector<uint32_t> ranuras_manuales;  // storage buffer b reads vertex fetch constant ranuras_manuales[b]
++  // Storage buffer b, when every fetch from it reads at the vertex's own index (r0.x): only the draw's vertices are
++  // bound (vmin..vmax, as the vertex buffers), through the same frame-to-frame store and per-slot dedupe; the stride
++  // of those vertices (0: the whole buffer, copied each draw, for fetches at an index the shader computes).
++  std::vector<uint32_t> zancadas_manuales;
+ };
+ 
+ class RenderDk final : public DestinosNativos {
+diff --git a/src/x360/deko/dibujos.cpp b/src/x360/deko/dibujos.cpp
+index 3f46e66..ad2d413 100644
+--- a/src/x360/deko/dibujos.cpp
++++ b/src/x360/deko/dibujos.cpp
+@@ -527,11 +527,16 @@ bool RenderDk::CalcularEntrada(const PeticionDibujo& p, EntradaVerticesDk& entra
+       while (b < entrada.ranuras_manuales.size() && entrada.ranuras_manuales[b] != ranura) {
+         ++b;
+       }
++      // At the vertex's own index: source register r0, component x (the translator's and the game's own rule).
++      const bool propio = ((d0 >> 5) & 0x3F) == 0 && ((d0 >> 30) & 0x3) == 0;
+       if (b == entrada.ranuras_manuales.size()) {
+         if (b >= 4) {
+           return Rechazar(26, "mas de 4 bufers de vertices leidos por el propio shader");
+         }
+         entrada.ranuras_manuales.push_back(ranura);
++        entrada.zancadas_manuales.push_back(propio ? zancada : 0);
++      } else if (!propio || entrada.zancadas_manuales[b] != zancada) {
++        entrada.zancadas_manuales[b] = 0;
+       }
+       EntradaVerticesDk::Manual m;
+       m.k = uint32_t(&elemento - vs.elementos.data());
+@@ -1862,22 +1867,68 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+   // The fetches the shader does itself (EntradaVerticesDk::manuales): each buffer whole, as a storage buffer (its
+   // words in host order, as the vertex buffers), and the descriptors in uniform buffer 3 of the vertex stage.
+   if (!entrada->manuales.empty()) {
++    // What each storage buffer starts at, in bytes from its fetch constant's base: the descriptors' offsets are
++    // relative to it (dsVfetch reads at index * stride + offset in unsigned arithmetic, so offset - inicio wraps
++    // to the right place for every index from vmin on).
++    std::array<uint32_t, 4> inicios{};
+     for (size_t b = 0; b < entrada->ranuras_manuales.size(); ++b) {
+       const uint32_t d0 = r[kRegFetch + entrada->ranuras_manuales[b] * 2];
+       const uint32_t d1 = r[kRegFetch + entrada->ranuras_manuales[b] * 2 + 1];
+       const uint64_t direccion = uint64_t(d0 & 0x1FFFFFFC);
+-      const uint32_t bytes = ((d1 >> 2) & 0xFFFFFF) * 4;
+-      if ((d0 & 0x3) != uint32_t(xenos::FetchConstantType::kVertex) || !bytes || bytes > (8u << 20) ||
+-          direccion + bytes > kMemoriaFisica) {
++      const uint32_t disponibles = ((d1 >> 2) & 0xFFFFFF) * 4;
++      if ((d0 & 0x3) != uint32_t(xenos::FetchConstantType::kVertex) || !disponibles ||
++          direccion + disponibles > kMemoriaFisica) {
+         return Rechazar(27, "bufer de vertices leido por el shader invalido o demasiado grande");
+       }
+-      const deko::Subida s = nucleo_.Reservar(bytes, 16);
+-      if (!s) {
+-        return Rechazar(13, "sin sitio en el anillo de subida");
++      // Wolfenstein reads its packed normals, tangents and binormals like this on every world draw: copying each
++      // buffer whole, every draw, put 244 MB a frame through the upload ring, ran it out and hung the console.
++      // At the vertex's own index only vmin..vmax is read: the range the vertex buffers bind, kept between frames.
++      uint64_t inicio = 0, bytes = disponibles;
++      const uint32_t zancada = entrada->zancadas_manuales[b];
++      if (zancada) {
++        inicio = uint64_t(vmin) * zancada;
++        bytes = uint64_t(vertices) * zancada;
++        if (inicio + bytes > disponibles) {
++          Avisar(11, "vertices mas alla del final de su bufer: se recorta");
++          bytes = disponibles > inicio ? (disponibles - inicio) / zancada * zancada : 0;
++        }
++        if (!bytes) {
++          return Rechazar(12, "vertices fuera de la memoria");
++        }
++      } else if (bytes > (8u << 20)) {
++        return Rechazar(27, "bufer de vertices leido por el shader invalido o demasiado grande");
++      }
++      const uint8_t* datos = memoria_->TranslatePhysical(uint32_t(direccion + inicio));
++      const xenos::Endian orden = static_cast<xenos::Endian>(d1 & 0x3);
++      const uint32_t n = uint32_t(bytes);
++      DkGpuAddr gpu = 0;
++      if (zancada && geometria_.activo()) {
++        const deko::AlmacenGeometria::Resultado en_almacen =
++            geometria_.Buscar(datos, n, uint64_t(orden), n, [&](uint8_t* destino, uint32_t&, uint32_t&) {
++              CopiarVertices(TrabajoCopia{datos, destino, n / 4, orden});
++            });
++        if (en_almacen.gpu) {
++          geometria_.Usar(en_almacen.entrada, trabajo_);
++          gpu = en_almacen.gpu;
++        }
++      }
++      if (!gpu) {
++        const uint64_t clave = uint64_t(reinterpret_cast<uintptr_t>(datos));
++        uint64_t ya = 0;
++        if (dedupe_.Buscar(clave, n, uint32_t(orden), ya)) {
++          gpu = DkGpuAddr(ya);
++        } else {
++          const deko::Subida s = nucleo_.Reservar(n, 16);
++          if (!s) {
++            return Rechazar(13, "sin sitio en el anillo de subida");
++          }
++          CopiarVertices(TrabajoCopia{datos, s.cpu, n / 4, orden});
++          dedupe_.Anotar(clave, n, uint32_t(orden), uint64_t(s.gpu));
++          gpu = s.gpu;
++        }
+       }
+-      CopiarVertices(TrabajoCopia{memoria_->TranslatePhysical(uint32_t(direccion)), s.cpu, bytes / 4,
+-                                  static_cast<xenos::Endian>(d1 & 0x3)});
+-      dkCmdBufBindStorageBuffer(cmd, DkStage_Vertex, uint32_t(b), s.gpu, bytes);
++      inicios[b] = uint32_t(inicio);
++      dkCmdBufBindStorageBuffer(cmd, DkStage_Vertex, uint32_t(b), gpu, n);
+     }
+     const deko::Subida descriptores = nucleo_.Reservar(256, DK_UNIFORM_BUF_ALIGNMENT);
+     if (!descriptores) {
+@@ -1893,7 +1944,7 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+         ++b;
+       }
+       v[m.k * 4 + 0] = b | (m.formato << 8) | (uint32_t(m.con_signo) << 16) | (uint32_t(m.entero) << 17);
+-      v[m.k * 4 + 1] = m.offset;
++      v[m.k * 4 + 1] = m.offset - inicios[b];
+       v[m.k * 4 + 2] = m.zancada;
+       v[m.k * 4 + 3] = m.remapeo;
+     }
