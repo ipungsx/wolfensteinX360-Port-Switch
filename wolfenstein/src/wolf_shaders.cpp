@@ -423,10 +423,12 @@ const EntradaShader* Biblioteca::Identificar(bool vertices, uint32_t fisica,
             distintas += a != b;
           }
           if (distintas < mejor) {
-            segundo = mejor;
+            if (!candidato || e.huella != candidato->huella) {
+              segundo = mejor;
+            }
             mejor = distintas;
             candidato = &e;
-          } else if (distintas < segundo) {
+          } else if (distintas < segundo && (!candidato || e.huella != candidato->huella)) {
             segundo = distintas;
           }
         }
