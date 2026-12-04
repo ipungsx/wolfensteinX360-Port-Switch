@@ -64,6 +64,56 @@ uint32_t ContarKills(std::span<const uint32_t> spirv) {
   return kills;
 }
 
+// Returns true if the vertex shader writes to r0.x before executing `instruccion_objetivo`.
+// Keep in step with shaders/XenosRecomp/shader_recompiler.cpp (r0xModificado): id Tech 4's stencil
+// shadow volume VS computes r0.x = fmod(r0.x, 32768) before vfetch, so the fetch must use dsVfetch
+// with the whole vertex buffer bound instead of a hardware vertex attribute at raw SV_VertexID.
+bool R0xModificadoAntesDe(std::span<const uint32_t> microcodigo, uint32_t instruccion_objetivo) {
+  const uint32_t total_slots = uint32_t(microcodigo.size() / 3);
+  uint32_t cf_end = total_slots;
+  bool r0x_mod = false;
+  for (uint32_t cf_slot = 0; cf_slot < cf_end && (cf_slot + 1) * 3 <= microcodigo.size(); ++cf_slot) {
+    const uint32_t w0 = microcodigo[cf_slot * 3];
+    const uint32_t w1 = microcodigo[cf_slot * 3 + 1];
+    const uint32_t w2 = microcodigo[cf_slot * 3 + 2];
+    const uint32_t cf_lo[2] = {w0, (w1 >> 16) | (w2 << 16)};
+    const uint32_t cf_hi[2] = {w1 & 0xFFFFu, w2 >> 16};
+    for (int k = 0; k < 2; ++k) {
+      const uint32_t opcode = (cf_hi[k] >> 12) & 0xFu;
+      const bool is_exec = (opcode >= 1 && opcode <= 6) || opcode == 13 || opcode == 14;
+      if (!is_exec) continue;
+      const uint32_t addr = cf_lo[k] & 0xFFFu;
+      const uint32_t count = (cf_lo[k] >> 12) & 0x7u;
+      uint32_t seq = (cf_lo[k] >> 16) & 0xFFFu;
+      if (addr < cf_end) cf_end = addr;
+      for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t idx = addr + i;
+        if (idx == instruccion_objetivo) return r0x_mod;
+        if ((idx + 1) * 3 > microcodigo.size()) break;
+        const uint32_t iw0 = microcodigo[idx * 3];
+        const uint32_t iw1 = microcodigo[idx * 3 + 1];
+        if ((seq & 1u) == 0u) {
+          // ALU instruction: writes r0.x if !exportData and (vectorDest==0 && vectorWriteMask&1 || scalarDest==0 && scalarWriteMask&1)
+          if (!((iw0 >> 15) & 1u)) {
+            if (((iw0 & 0x3Fu) == 0u && ((iw0 >> 16) & 1u)) ||
+                (((iw0 >> 8) & 0x3Fu) == 0u && ((iw0 >> 20) & 1u))) {
+              r0x_mod = true;
+            }
+          }
+        } else {
+          // VertexFetch instruction writing r0.x: opcode==0, dstRegister==0, dstSwizzle.x != 7
+          if ((iw0 & 0x1Fu) == 0u && ((iw0 >> 14) & 0x3Fu) == 0u && (iw1 & 0x7u) != 7u) {
+            r0x_mod = true;
+          }
+        }
+        seq >>= 2;
+      }
+      if (opcode == 2 || opcode == 4 || opcode == 6 || opcode == 14) return r0x_mod;
+    }
+  }
+  return r0x_mod;
+}
+
 // The 2008 container into an entry. Returns the reason if it cannot be read.
 const char* Leer(const ds::Shader& shader, EntradaShader& e) {
   const Contenedor c{shader.normalizado};  // 2008 layout (ds::Normalizar); lookups use shader.original
@@ -99,12 +149,16 @@ const char* Leer(const ds::Shader& shader, EntradaShader& e) {
       if ((size_t(elemento.instruccion) + 1) * 3 > e.microcodigo.size()) {
         return "elemento de vertices apunta fuera del microcodigo";
       }
-      // A fetch whose index is not r0.x (the vertex's own index) is read by the shader itself (ElementoVertice::manual);
-      // the translator (shaders/XenosRecomp) uses the same rule on the same word. The source register and its
-      // component are not patched by D3D, but the mask below drops the component: read before it.
+      // A fetch whose index is not raw r0.x (either non-r0.x source or r0.x overwritten before this fetch)
+      // is read by the shader itself (ElementoVertice::manual); the translator (shaders/XenosRecomp) uses
+      // the same rule. The source register and its component are not patched by D3D, but the mask below
+      // drops the component: read before it.
       const uint32_t w0 = e.microcodigo[size_t(elemento.instruccion) * 3];
       const uint32_t w1 = e.microcodigo[size_t(elemento.instruccion) * 3 + 1];
-      elemento.manual = ((w0 >> 5) & 0x3F) != 0 || ((w0 >> 30) & 0x3) != 0;
+      const bool indice_calculado = ((w0 >> 5) & 0x3F) != 0 || ((w0 >> 30) & 0x3) != 0 ||
+                                    R0xModificadoAntesDe(e.microcodigo, elemento.instruccion);
+      elemento.indice_calculado = indice_calculado;
+      elemento.manual = indice_calculado;
       // An element with no attribute location is read by the shader too (the translator's same rule): Condemned's
       // skinned meshes with a second and third stream (BLENDWEIGHT1/2, BLENDINDICES1/2, POSITION2). As an attribute
       // it was dropped (cause 22) and the shader read a storage buffer never bound: the GPU faulted.
@@ -113,6 +167,8 @@ const char* Leer(const ds::Shader& shader, EntradaShader& e) {
       if (elemento.uso == 3 || elemento.uso == 6 || elemento.uso == 7) elemento.manual = true;
       elemento.redondeado = (w1 >> 15) & 0x1;
       e.elementos.push_back(elemento);
+    }
+    for (const ElementoVertice& elemento : e.elementos) {
       for (size_t j = 0; j < 3; ++j) e.microcodigo[size_t(elemento.instruccion) * 3 + j] &= kFetchConserva[j];
     }
   } else {
@@ -194,6 +250,7 @@ uint64_t Huella(bool vertices, std::span<const uint32_t> microcodigo) {
 struct Biblioteca::Datos {
   ds::BibliotecaShaders biblioteca;
   std::vector<EntradaShader> entradas;
+  std::vector<uint64_t> huellas_sin_fetch;  // XXH3 of microcode with fetch instructions zeroed (for step 4 tie breaking)
   std::unordered_map<const void*, uint32_t> por_shader;
   std::map<std::pair<bool, uint32_t>, std::vector<uint32_t>> candidatos;  // (vertices, words) -> entries
   bool cargada = false;
@@ -248,10 +305,20 @@ bool Biblioteca::Cargar(const std::filesystem::path& archivo) {
     }
     d.entradas.push_back(std::move(e));
   }
+  d.huellas_sin_fetch.resize(d.entradas.size(), 0);
   for (uint32_t i = 0; i < d.entradas.size(); ++i) {
     const EntradaShader& e = d.entradas[i];
     d.candidatos[{e.vertices, uint32_t(e.microcodigo.size())}].push_back(i);
     d.por_shader[e.juego] = i;
+    if (e.vertices) {
+      std::vector<uint32_t> tmp = e.microcodigo;
+      for (const ElementoVertice& el : e.elementos) {
+        for (size_t j = 0; j < 3; ++j) {
+          if (size_t(el.instruccion) * 3 + j < tmp.size()) tmp[size_t(el.instruccion) * 3 + j] = 0;
+        }
+      }
+      d.huellas_sin_fetch[i] = XXH3_64bits(tmp.data(), tmp.size() * sizeof(uint32_t));
+    }
   }
   d.cargada = !d.entradas.empty();
   const size_t vs = std::count_if(d.entradas.begin(), d.entradas.end(), [](const auto& e) { return e.vertices; });
@@ -410,8 +477,10 @@ const EntradaShader* Biblioteca::Identificar(bool vertices, uint32_t fisica,
       if (auto c = d.candidatos.find({vertices, uint32_t(microcodigo.size())}); c != d.candidatos.end()) {
         size_t mejor = SIZE_MAX, segundo = SIZE_MAX;
         const EntradaShader* candidato = nullptr;
+        uint64_t huella_candidato = 0;
         for (uint32_t indice : c->second) {
           const EntradaShader& e = d.entradas[indice];
+          const uint64_t h_alu = d.huellas_sin_fetch[indice];
           std::vector<bool> fetch(microcodigo.size(), false);
           for (const ElementoVertice& el : e.elementos) {
             for (size_t j = 0; j < 3; ++j) fetch[size_t(el.instruccion) * 3 + j] = true;
@@ -423,12 +492,13 @@ const EntradaShader* Biblioteca::Identificar(bool vertices, uint32_t fisica,
             distintas += a != b;
           }
           if (distintas < mejor) {
-            if (!candidato || e.huella != candidato->huella) {
+            if (!candidato || h_alu != huella_candidato) {
               segundo = mejor;
             }
             mejor = distintas;
             candidato = &e;
-          } else if (distintas < segundo && (!candidato || e.huella != candidato->huella)) {
+            huella_candidato = h_alu;
+          } else if (distintas < segundo && (!candidato || h_alu != huella_candidato)) {
             segundo = distintas;
           }
         }

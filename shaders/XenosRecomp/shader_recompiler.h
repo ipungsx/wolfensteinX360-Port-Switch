@@ -36,6 +36,7 @@ struct ShaderRecompiler : StringBuffer
     bool usaTfetchVertice = false;
     // A vertex fetch at a computed index (dsVfetch), and each element's position in the declaration by address.
     bool usaLecturaManual = false;
+    bool r0xModificado = false;
     std::unordered_map<uint32_t, uint32_t> elementOrdinal;
     // Forward-only jumps as `if (pc <= N)` blocks instead of `while (true) switch (pc)` (recompile()). Turned on by
     // ds_hlsl --saltos-lineales (needed so uam can compile the jump-heavy shaders).

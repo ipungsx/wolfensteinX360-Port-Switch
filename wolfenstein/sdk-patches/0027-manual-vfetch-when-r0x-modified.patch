@@ -1,0 +1,27 @@
+diff --git a/include/rex/x360/shader_entry.h b/include/rex/x360/shader_entry.h
+index 0000000..1111111 100644
+--- a/include/rex/x360/shader_entry.h
++++ b/include/rex/x360/shader_entry.h
+@@ -23,6 +23,7 @@ struct ElementoVertice {
+   // itself (dsVfetch, descriptor `k` = this element's position in `elementos`); the renderer binds the whole buffer
+   // and describes the fetch instead of making it a vertex attribute.
+   bool manual = false;
++  bool indice_calculado = false;  // fetch index is computed (not raw vertex ID r0.x): bind whole buffer
+   bool redondeado = false;  // is_index_rounded: the index is rounded, not truncated
+ };
+ 
+diff --git a/src/x360/deko/dibujos.cpp b/src/x360/deko/dibujos.cpp
+index 0000000..1111111 100644
+--- a/src/x360/deko/dibujos.cpp
++++ b/src/x360/deko/dibujos.cpp
+@@ -527,8 +527,8 @@ bool RenderDk::CompilarEntrada(const EntradaShader& vs, const uint32_t* parchead
+       while (b < entrada.ranuras_manuales.size() && entrada.ranuras_manuales[b] != ranura) {
+         ++b;
+       }
+-      // At the vertex's own index: source register r0, component x (the translator's and the game's own rule).
+-      const bool propio = ((d0 >> 5) & 0x3F) == 0 && ((d0 >> 30) & 0x3) == 0;
++      // At the vertex's own index: source register r0.x unmodified before this fetch.
++      const bool propio = !elemento.indice_calculado && ((d0 >> 5) & 0x3F) == 0 && ((d0 >> 30) & 0x3) == 0;
+       if (b == entrada.ranuras_manuales.size()) {
+         if (b >= 4) {
+           return Rechazar(26, "mas de 4 bufers de vertices leidos por el propio shader");

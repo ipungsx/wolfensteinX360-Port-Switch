@@ -211,7 +211,8 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
     const uint32_t usoLeido = uint32_t(findResult->second.usage);
     if (usoLeido == 3 || usoLeido == 6 || usoLeido == 7)
         sinUbicacion = true;
-    if (instr.srcRegister != 0 || instr.srcSwizzle != 0 || sinUbicacion)
+    const bool escribeR0x = instr.dstRegister == 0 && (instr.dstSwizzle & 0x7) != 7;
+    if (instr.srcRegister != 0 || instr.srcSwizzle != 0 || r0xModificado || sinUbicacion)
     {
         usaLecturaManual = true;
         const uint32_t k = elementOrdinal.at(address);
@@ -221,6 +222,8 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
         out += ";\n";
         printDstSwizzle01(instr.dstRegister, instr.dstSwizzle);
         cerrarSiEscribePredicado(marcaPredicado);
+        if (escribeR0x)
+            r0xModificado = true;
         return;
     }
 
@@ -269,6 +272,8 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
     printDstSwizzle01(instr.dstRegister, instr.dstSwizzle);
 
     cerrarSiEscribePredicado(marcaPredicado);
+    if (escribeR0x)
+        r0xModificado = true;
 }
 
 void ShaderRecompiler::recompile(const TextureFetchInstruction& instr, bool bicubic)
@@ -700,6 +705,8 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         else
         {
             print("r{}.", instr.vectorDest);
+            if (instr.vectorDest == 0 && (vectorWriteMask & 1) != 0)
+                r0xModificado = true;
         }
 
         for (size_t i = 0; i < 4; i++)
@@ -1091,6 +1098,8 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         else
         {
             print("r{}.", instr.scalarDest);
+            if (instr.scalarDest == 0 && (scalarWriteMask & 1) != 0)
+                r0xModificado = true;
         }
 
         for (size_t i = 0; i < 4; i++)
@@ -1290,6 +1299,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     const size_t marcaTrasInclude = out.size();
 
     isPixelShader = (shaderContainer->flags & 0x1) == 0;
+    r0xModificado = false;
 
     const auto constantTableContainer = reinterpret_cast<const ConstantTableContainer*>(shaderData + shaderContainer->constantTableOffset);
     constantTableData = reinterpret_cast<const uint8_t*>(&constantTableContainer->constantTable);
