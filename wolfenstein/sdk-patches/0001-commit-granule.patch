@@ -30,8 +30,8 @@ index 34cd4ed..c1e56bd 100644
 +    constexpr size_t kFisicaIni = 0x100000000ull;
 +    constexpr size_t kFisicaFin = 0x120000000ull;
 +    const bool fisica = offset >= kFisicaIni && offset < kFisicaFin;
-+    const size_t granule = fisica ? 0x400000 : 0x10000;
-+    const size_t limit = fisica ? kFisicaFin : SIZE_MAX;
++    const size_t granule = fisica ? 0x400000 : kBlockSize;
++    const size_t limit = fisica ? kFisicaFin : (offset < kFisicaIni ? kFisicaIni : SIZE_MAX);
 +    const size_t begin = AlignDown(offset, granule);
 +    const size_t end   = std::min(AlignUp(offset + length, granule), limit);
  
