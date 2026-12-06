@@ -35,7 +35,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           FILES=(nro/wolfenstein.nro nro/wolfenstein.nro.sha256)
-          for f in nro/wolf_shaders.dslib nro/shadercache_dksh.bin nro/shaders.sha256; do
+          for f in nro/wolfenstein_*.zip nro/wolf_shaders.dslib nro/shadercache_dksh.bin nro/shaders.sha256; do
             if [ -f "$f" ]; then
               FILES+=("$f")
             fi
