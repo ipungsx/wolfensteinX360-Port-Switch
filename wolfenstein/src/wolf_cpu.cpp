@@ -21,7 +21,12 @@ REXCVAR_DEFINE_BOOL(wolf_msr_cerrojo_global, false, "CCO",
 namespace wolf::cpu {
 
 void Configurar() {
-  REXCVAR_SET(switch_atajos_depuracion, true);
+#if !WOLF_DEPURACION
+  if (REXCVAR_GET(switch_atajos_depuracion)) {
+    REXCVAR_SET(switch_atajos_depuracion, false);
+    REXLOG_INFO("[cpu] switch_atajos_depuracion ignored: release build (FPS counter only)");
+  }
+#endif
   ppc_msr_cerrojo_global_() = REXCVAR_GET(wolf_msr_cerrojo_global);
   REXLOG_INFO("[cpu] mtmsrd regions: {}", ppc_msr_cerrojo_global_() ? "global mutex (codegen)" : "per thread");
 }

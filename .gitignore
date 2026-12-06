@@ -16,6 +16,10 @@ shaders_dump/
 
 # --- Generated from the game --------------------------------------------------
 generated/
+wolfenstein/recomp/wolfenstein_manifest.toml
+
+# --- Local SDK checkout -------------------------------------------------------
+sdk/
 
 # --- Build output -------------------------------------------------------------
 out/
