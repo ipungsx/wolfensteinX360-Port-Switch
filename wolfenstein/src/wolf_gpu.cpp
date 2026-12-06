@@ -1277,7 +1277,7 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
                                 (dc16 == 0x0000 && (Register(g::XE_GPU_REG_RB_MODECONTROL) & 0x7) == 4));
     if (clear_xdk2005) {
       if (draw_tracing_) DrawTraceLine(true, "Direct3D 2005 clear, emulated");
-      EmulateClear(0, dc16 == 0x8701, true);
+      EmulateClear(msaa, dc16 == 0x8701, true);
       return;
     }
     if (!vs_ && ((msaa && (Register(g::XE_GPU_REG_PA_SC_WINDOW_SCISSOR_BR) & 0x3FFF) >= 0x2000) || rect_clear ||
