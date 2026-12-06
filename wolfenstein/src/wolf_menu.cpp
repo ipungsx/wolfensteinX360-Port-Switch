@@ -9,18 +9,24 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/input/filtro_mando.h>
 #include <rex/logging.h>
+#include <rex/system/achievement_manager.h>
 #include <rex/ui/superposicion.h>
 
 #if defined(__SWITCH__)
@@ -140,9 +146,13 @@ std::vector<Fila>& Filas() {
 struct Estado {
   std::mutex candado;
   bool abierto = false;
+  bool vista_logros = false;
   size_t fila = 0;
+  size_t logro_sel = 0;
   std::string aviso;
   std::array<uint64_t, 8> antes{};
+  rex::system::AchievementManager* logros = nullptr;
+  std::atomic<uint64_t> toast_gen{0};
 };
 Estado& ElEstado() {
   static Estado e;
@@ -156,10 +166,110 @@ std::string Relleno(std::string s, size_t ancho) {
   return s;
 }
 
+// FijarSuperposicion supports upper-case ASCII, digits, space and . : / ( ) - + > < % = ! , x (max 54 chars).
+std::string TextoOverlay(const std::string& in, size_t max_len = 52) {
+  std::string out;
+  out.reserve(std::min(in.size(), max_len));
+  for (unsigned char ch : in) {
+    if (out.size() >= max_len) break;
+    if (ch >= 'a' && ch <= 'z') {
+      out.push_back(char(ch - 'a' + 'A'));
+    } else if ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == ' ' || ch == '.' || ch == ':' ||
+               ch == '/' || ch == '(' || ch == ')' || ch == '-' || ch == '+' || ch == '>' || ch == '<' ||
+               ch == '%' || ch == '=' || ch == '!' || ch == ',') {
+      out.push_back(char(ch));
+    } else if (ch == '[' || ch == '{') {
+      out.push_back('(');
+    } else if (ch == ']' || ch == '}') {
+      out.push_back(')');
+    } else if (ch == '\'' || ch == '"') {
+      continue;
+    } else {
+      out.push_back(' ');
+    }
+  }
+  return out;
+}
+
+std::string EscaparToml(const std::string& s) {
+  std::string out;
+  out.reserve(s.size() + 8);
+  for (char c : s) {
+    if (c == '\\') out += "\\\\";
+    else if (c == '"') out += "\\\"";
+    else if (c == '\n') out += "\\n";
+    else if (c == '\r') continue;
+    else out.push_back(c);
+  }
+  return out;
+}
+
+void PintarLogros(const Estado& e) {
+  std::vector<std::string> lineas;
+  if (!e.logros) {
+    lineas.push_back("\x02" "WOLFENSTEIN - ACHIEVEMENTS");
+    lineas.push_back("");
+    lineas.push_back(" ACHIEVEMENTS NOT LOADED YET");
+    lineas.push_back("");
+    lineas.push_back("\x03" " B: BACK");
+    rex::ui::FijarSuperposicion(std::move(lineas));
+    return;
+  }
+  const auto lista = e.logros->ListAchievements();
+  size_t desbloqueados = 0;
+  uint32_t g_ganado = 0, g_total = 0;
+  for (const auto& a : lista) {
+    g_total += a.gamerscore;
+    if (e.logros->IsUnlocked(a.id)) {
+      ++desbloqueados;
+      g_ganado += a.gamerscore;
+    }
+  }
+  char cabecera[64];
+  std::snprintf(cabecera, sizeof(cabecera), "ACHIEVEMENTS  %zu/%zu  (%u/%uG)",
+                desbloqueados, lista.size(), g_ganado, g_total);
+  lineas.push_back(std::string("\x02") + cabecera);
+  lineas.push_back("");
+  if (lista.empty()) {
+    lineas.push_back(" NO ACHIEVEMENTS FOUND (ADD achievements/names.toml)");
+  } else {
+    constexpr size_t kVisibles = 10;
+    const size_t sel = std::min(e.logro_sel, lista.size() - 1);
+    size_t inicio = sel >= kVisibles / 2 ? sel - kVisibles / 2 : 0;
+    if (inicio + kVisibles > lista.size()) {
+      inicio = lista.size() > kVisibles ? lista.size() - kVisibles : 0;
+    }
+    const size_t fin = std::min(lista.size(), inicio + kVisibles);
+    for (size_t i = inicio; i < fin; ++i) {
+      const auto& a = lista[i];
+      const bool ok = e.logros->IsUnlocked(a.id);
+      char gs[12];
+      std::snprintf(gs, sizeof(gs), "%3uG", a.gamerscore);
+      const std::string nombre = TextoOverlay(a.label.empty() ? ("ACHIEVEMENT " + std::to_string(a.id)) : a.label, 38);
+      std::string linea = std::string(i == sel ? "\x01" : "") + (ok ? " (+) " : " ( ) ") + Relleno(nombre, 39) + gs;
+      lineas.push_back(std::move(linea));
+    }
+    lineas.push_back("");
+    const auto& actual = lista[sel];
+    const bool ok = e.logros->IsUnlocked(actual.id);
+    const std::string& desc = ok ? actual.description
+                                 : (!actual.unachieved_description.empty() ? actual.unachieved_description : actual.description);
+    if (!desc.empty()) {
+      lineas.push_back("\x03 " + TextoOverlay(desc, 51));
+    }
+  }
+  lineas.push_back("\x03" " UP/DOWN: SCROLL  B: BACK");
+  rex::ui::FijarSuperposicion(std::move(lineas));
+}
+
 void Pintar(const Estado& e) {
+  if (e.vista_logros) {
+    PintarLogros(e);
+    return;
+  }
   const auto& filas = Filas();
   std::vector<std::string> lineas;
-  lineas.push_back("\x02" "WOLFENSTEIN - SETTINGS");
+  lineas.push_back("\x02" "WOLFENSTEIN v" WOLF_VERSION " - SETTINGS");
   lineas.push_back("");
   for (size_t i = 0; i < filas.size(); ++i) {
     const Fila& f = filas[i];
@@ -168,9 +278,20 @@ void Pintar(const Estado& e) {
     if (f.al_reiniciar) linea += " !";
     lineas.push_back(linea);
   }
+  const size_t fila_logros = filas.size();
+  std::string resumen = "PRESS A";
+  if (e.logros) {
+    const auto lista = e.logros->ListAchievements();
+    size_t ok = 0;
+    for (const auto& a : lista) {
+      if (e.logros->IsUnlocked(a.id)) ++ok;
+    }
+    resumen = std::to_string(ok) + "/" + std::to_string(lista.size()) + "  (A)";
+  }
+  lineas.push_back(std::string(e.fila == fila_logros ? "\x01" : "") + " " + Relleno("ACHIEVEMENTS", 20) + resumen);
   lineas.push_back("");
   lineas.push_back("\x03" " ! APPLIES AT THE NEXT START. DOCKED GPU: 768 MHZ");
-  lineas.push_back("\x03" " UP/DOWN: ROW  LEFT/RIGHT: CHANGE  A: SAVE  B: CLOSE");
+  lineas.push_back("\x03" " UP/DOWN: ROW  LEFT/RIGHT: CHANGE  A: SAVE/OPEN  B: CLOSE");
   if (!e.aviso.empty()) lineas.push_back("\x02 " + e.aviso);
   rex::ui::FijarSuperposicion(std::move(lineas));
 }
@@ -195,12 +316,30 @@ bool Filtro(size_t ranura, uint64_t botones) {
   if (!e.abierto) {
     if ((botones & kCombinacion) != kCombinacion || !(nuevos & kCombinacion)) return false;
     e.abierto = true;
+    e.vista_logros = false;
     e.aviso.clear();
+    e.toast_gen.fetch_add(1, std::memory_order_relaxed);
     REXLOG_INFO("wolf: menu de opciones abierto");
     Pintar(e);
     return true;
   }
+  if (e.vista_logros) {
+    if (nuevos & kCerrar) {
+      e.vista_logros = false;
+      Pintar(e);
+      return true;
+    }
+    if (e.logros && (nuevos & (kArriba | kAbajo))) {
+      const size_t n = e.logros->ListAchievements().size();
+      if (n > 0) {
+        e.logro_sel = (nuevos & kAbajo) ? (e.logro_sel + 1) % n : (e.logro_sel + n - 1) % n;
+        Pintar(e);
+      }
+    }
+    return true;
+  }
   auto& filas = Filas();
+  const size_t total_filas = filas.size() + 1;  // +1 for ACHIEVEMENTS row
   if (nuevos & kCerrar) {
     e.abierto = false;
     rex::ui::FijarSuperposicion({});
@@ -208,11 +347,10 @@ bool Filtro(size_t ranura, uint64_t botones) {
     return true;
   }
   if (nuevos & (kArriba | kAbajo)) {
-    const size_t n = filas.size();
-    e.fila = (nuevos & kAbajo) ? (e.fila + 1) % n : (e.fila + n - 1) % n;
+    e.fila = (nuevos & kAbajo) ? (e.fila + 1) % total_filas : (e.fila + total_filas - 1) % total_filas;
     e.aviso.clear();
     Pintar(e);
-  } else if (nuevos & (kIzquierda | kDerecha)) {
+  } else if (e.fila < filas.size() && (nuevos & (kIzquierda | kDerecha))) {
     Fila& f = filas[e.fila];
     const size_t n = f.textos.size(), v = std::min(f.Indice(), n - 1);
     const size_t nuevo = (nuevos & kDerecha) ? std::min(v + 1, n - 1) : (v > 0 ? v - 1 : 0);
@@ -227,10 +365,16 @@ bool Filtro(size_t ranura, uint64_t botones) {
     e.aviso = f.al_reiniciar ? "SAVE (A) AND RESTART THE GAME FOR THIS ONE" : "";
     Pintar(e);
   } else if (nuevos & kAceptar) {
-    const bool ok = Guardar();
-    e.aviso = ok ? "SAVED" : "COULD NOT SAVE (SD CARD?)";
-    REXLOG_INFO("wolf: opciones guardadas en {} ({})", Fichero().string(), ok ? "ok" : "FALLO");
-    Pintar(e);
+    if (e.fila == filas.size()) {
+      e.vista_logros = true;
+      e.logro_sel = 0;
+      Pintar(e);
+    } else {
+      const bool ok = Guardar();
+      e.aviso = ok ? "SAVED" : "COULD NOT SAVE (SD CARD?)";
+      REXLOG_INFO("wolf: opciones guardadas en {} ({})", Fichero().string(), ok ? "ok" : "FALLO");
+      Pintar(e);
+    }
   }
   return true;  // the game does not see the controller while the menu is open
 }
@@ -252,6 +396,26 @@ class Ganchos : public rex::x360::RenderHooks {
   }
 };
 
+void ExportarNamesToml(const std::filesystem::path& path, const std::vector<rex::system::AchievementInfo>& lista) {
+  std::error_code ec;
+  std::filesystem::create_directories(path.parent_path(), ec);
+  std::ofstream out(path, std::ios::binary);
+  if (!out) return;
+  out << "# Wolfenstein (2009) - Achievements metadata (Title ID 415607DE)\n";
+  out << "# " << lista.size() << " achievements\n\n";
+  for (const auto& a : lista) {
+    out << "[[achievements]]\n";
+    out << "id = " << a.id << "\n";
+    out << "label = \"" << EscaparToml(a.label) << "\"\n";
+    out << "description = \"" << EscaparToml(a.description) << "\"\n";
+    out << "unachieved_description = \"" << EscaparToml(a.unachieved_description) << "\"\n";
+    out << "gamerscore = " << a.gamerscore << "\n";
+    out << "image_id = " << a.image_id << "\n";
+    out << "flags = " << a.flags << "\n\n";
+  }
+  REXLOG_INFO("wolf: exported {} achievements to {}", lista.size(), path.string());
+}
+
 }  // namespace
 
 void CargarOpciones() {
@@ -268,6 +432,62 @@ void CargarOpciones() {
 void Instalar() {
   rex::input::FijarFiltroMando(&Filtro);
   REXLOG_INFO("wolf: menu de opciones con ZL + ZR + Menos");
+}
+
+void ConfigurarLogros(rex::system::AchievementManager* mgr, const std::filesystem::path& user_root) {
+  if (!mgr) return;
+  Estado& e = ElEstado();
+  {
+    std::lock_guard<std::mutex> cerrojo(e.candado);
+    e.logros = mgr;
+  }
+  std::error_code ec;
+  const auto exe_dir = rex::filesystem::GetExecutableFolder();
+  const auto exe_names = exe_dir / "achievements" / "names.toml";
+  const auto user_names = user_root.empty() ? std::filesystem::path{} : (user_root / "achievements" / "names.toml");
+
+  bool loaded_names = false;
+  if (!exe_dir.empty() && std::filesystem::exists(exe_names, ec)) {
+    loaded_names = mgr->LoadMetadataFile(exe_names);
+    REXLOG_INFO("wolf: loaded achievements/names.toml from {} ({})", exe_names.string(), loaded_names ? "ok" : "fail");
+  } else if (!user_names.empty() && std::filesystem::exists(user_names, ec)) {
+    loaded_names = mgr->LoadMetadataFile(user_names);
+    REXLOG_INFO("wolf: loaded achievements/names.toml from {} ({})", user_names.string(), loaded_names ? "ok" : "fail");
+  }
+
+  const auto lista = mgr->ListAchievements();
+  if (!loaded_names && !lista.empty() && !exe_dir.empty()) {
+    ExportarNamesToml(exe_names, lista);
+  }
+  REXLOG_INFO("wolf: {} achievements ready (open ZL + ZR + Minus -> ACHIEVEMENTS)", lista.size());
+
+  mgr->RegisterUnlockCallback([](const rex::system::AchievementEvent& ev) {
+    REXLOG_INFO("wolf: ACHIEVEMENT UNLOCKED: {} ({}G) - {}", ev.achievement.label, ev.achievement.gamerscore,
+                ev.achievement.description);
+    Estado& st = ElEstado();
+    const uint64_t gen = st.toast_gen.fetch_add(1, std::memory_order_relaxed) + 1;
+    {
+      std::lock_guard<std::mutex> cerrojo(st.candado);
+      if (st.abierto) return;
+      char gs[32];
+      std::snprintf(gs, sizeof(gs), "ACHIEVEMENT UNLOCKED!  (%uG)", ev.achievement.gamerscore);
+      std::vector<std::string> lineas;
+      lineas.push_back(std::string("\x02") + gs);
+      lineas.push_back(" " + TextoOverlay(ev.achievement.label, 50));
+      if (!ev.achievement.description.empty()) {
+        lineas.push_back("\x03 " + TextoOverlay(ev.achievement.description, 50));
+      }
+      rex::ui::FijarSuperposicion(std::move(lineas));
+    }
+    std::thread([gen]() {
+      std::this_thread::sleep_for(std::chrono::seconds(4));
+      Estado& s = ElEstado();
+      std::lock_guard<std::mutex> cerrojo(s.candado);
+      if (!s.abierto && s.toast_gen.load(std::memory_order_relaxed) == gen) {
+        rex::ui::FijarSuperposicion({});
+      }
+    }).detach();
+  });
 }
 
 rex::x360::RenderHooks& Hooks() {

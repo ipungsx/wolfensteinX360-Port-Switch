@@ -1,0 +1,444 @@
+# Wolfenstein (2009) - Achievements metadata (Title ID 415607DE)
+# 49 achievements
+
+[[achievements]]
+id = 2
+label = "Safe Keeping"
+description = "Finished a match on Bank, spending a majority of your time on the winning team. (1 min minimum)"
+unachieved_description = "Finish a match on Bank, spending a majority of your time on the winning team. (1 min minimum)"
+gamerscore = 10
+image_id = 25
+flags = 9
+
+[[achievements]]
+id = 3
+label = "Route Canal"
+description = "Finished a match on Canals, spending a majority of your time on the winning team. (1 min minimum)"
+unachieved_description = "Finish a match on Canals, spending a majority of your time on the winning team. (1 min minimum)"
+gamerscore = 10
+image_id = 28
+flags = 9
+
+[[achievements]]
+id = 4
+label = "Chemical Burn"
+description = "Finished a match on Chemical, spending a majority of your time on the winning team. (1 min minimum)"
+unachieved_description = "Finish a match on Chemical, spending a majority of your time on the winning team. (1 min minimum)"
+gamerscore = 10
+image_id = 30
+flags = 9
+
+[[achievements]]
+id = 5
+label = "Facilitated"
+description = "Finished a match on Facility, spending a majority of your time on the winning team. (1 min minimum)"
+unachieved_description = "Finish a match on Facility, spending a majority of your time on the winning team. (1 min minimum)"
+gamerscore = 10
+image_id = 32
+flags = 9
+
+[[achievements]]
+id = 6
+label = "Hospitalized"
+description = "Finished a match on Hospital, spending a majority of your time on the winning team. (1 min minimum)"
+unachieved_description = "Finish a match on Hospital, spending a majority of your time on the winning team. (1 min minimum)"
+gamerscore = 10
+image_id = 35
+flags = 9
+
+[[achievements]]
+id = 7
+label = "Mind your Manors"
+description = "Finished a match on Manor, spending a majority of your time on the winning team. (1 min minimum)"
+unachieved_description = "Finish a match on Manor, spending a majority of your time on the winning team. (1 min minimum)"
+gamerscore = 10
+image_id = 37
+flags = 9
+
+[[achievements]]
+id = 8
+label = "Pirate Radio"
+description = "Finished a match on Rooftops, spending a majority of your time on the winning team. (1 min minimum)"
+unachieved_description = "Finish a match on Rooftops, spending a majority of your time on the winning team. (1 min minimum)"
+gamerscore = 10
+image_id = 40
+flags = 9
+
+[[achievements]]
+id = 9
+label = "Shock and Awe"
+description = "Finished a match on Tesla, spending a majority of your time on the winning team. (1 min minimum)"
+unachieved_description = "Finish a match on Tesla, spending a majority of your time on the winning team. (1 min minimum)"
+gamerscore = 10
+image_id = 44
+flags = 9
+
+[[achievements]]
+id = 10
+label = "Test Subject"
+description = "Used every Veil ability once in multiplayer."
+unachieved_description = "Use every Veil ability once in multiplayer."
+gamerscore = 10
+image_id = 45
+flags = 9
+
+[[achievements]]
+id = 11
+label = "Veilophile"
+description = "Spent 5 minutes in the Veil in multiplayer."
+unachieved_description = "Spend 5 minutes in the Veil in multiplayer."
+gamerscore = 10
+image_id = 48
+flags = 9
+
+[[achievements]]
+id = 12
+label = "Ley Vacuum"
+description = "Absorbed 5 Veil Pools' worth of Veil energy in multiplayer."
+unachieved_description = "Suck up 5 Veil Pools' worth of Veil energy in multiplayer."
+gamerscore = 10
+image_id = 47
+flags = 9
+
+[[achievements]]
+id = 17
+label = "Surgical Striker"
+description = "Killed 200 enemy players using the Veil Strike in multiplayer."
+unachieved_description = "Kill 200 enemy players using the Veil Strike in multiplayer."
+gamerscore = 30
+image_id = 43
+flags = 9
+
+[[achievements]]
+id = 18
+label = "Sneaky Pete"
+description = "Killed 100 enemy players with the Satchel Charge in multiplayer."
+unachieved_description = "Kill 100 enemy players with the Satchel Charge in multiplayer."
+gamerscore = 30
+image_id = 42
+flags = 9
+
+[[achievements]]
+id = 19
+label = "Unholy Lifeline"
+description = "Revived 250 teammates, including 10 revives in a single match in multiplayer."
+unachieved_description = "Revive 250 teammates, including 10 revives in a single match in multiplayer."
+gamerscore = 30
+image_id = 46
+flags = 9
+
+[[achievements]]
+id = 20
+label = "Focal Point"
+description = "Restored 5000 points of health to teammates using the Healing Aura in multiplayer."
+unachieved_description = "Restore 5000 points of health to teammates using the Healing Aura in multiplayer."
+gamerscore = 30
+image_id = 33
+flags = 9
+
+[[achievements]]
+id = 22
+label = "Quartermaster"
+description = "100 Health Packs given out to teammates in multiplayer."
+unachieved_description = "Give 100 Health Packs to teammates in multiplayer."
+gamerscore = 30
+image_id = 39
+flags = 9
+
+[[achievements]]
+id = 24
+label = "Run-gineer"
+description = "Used Veil Speed for 30 minutes in multiplayer."
+unachieved_description = "Use Veil Speed for 30 minutes in multiplayer."
+gamerscore = 30
+image_id = 41
+flags = 9
+
+[[achievements]]
+id = 26
+label = "Engineering Corps"
+description = "Completed 30 primary objectives and 50 secondary objectives in multiplayer."
+unachieved_description = "Complete 30 primary objectives and 50 secondary objectives in multiplayer."
+gamerscore = 30
+image_id = 49
+flags = 9
+
+[[achievements]]
+id = 27
+label = "Beatdown"
+description = "Killed 50 enemies with melee attacks in a single player campaign."
+unachieved_description = "Kill 50 enemies with melee attacks in a single player campaign."
+gamerscore = 30
+image_id = 1
+flags = 9
+
+[[achievements]]
+id = 28
+label = "Bubble Boy"
+description = "Blocked 1000 shots with Shield power in a single player campaign."
+unachieved_description = "Block 1000 shots with Shield power in a single player campaign."
+gamerscore = 20
+image_id = 2
+flags = 9
+
+[[achievements]]
+id = 29
+label = "Buster"
+description = "Destroyed 1000 breakable objects in a single player campaign."
+unachieved_description = "Destroy 1000 breakable objects in a single player campaign."
+gamerscore = 20
+image_id = 3
+flags = 9
+
+[[achievements]]
+id = 30
+label = "Conservationist"
+description = "Completed a story mission in the single player campaign without reloading a gun."
+unachieved_description = "Complete a story mission in the single player campaign without reloading a gun."
+gamerscore = 30
+image_id = 4
+flags = 9
+
+[[achievements]]
+id = 31
+label = "Endgame"
+description = "Finished the single player campaign on any difficulty."
+unachieved_description = "Finish the single player campaign on any difficulty."
+gamerscore = 10
+image_id = 5
+flags = 9
+
+[[achievements]]
+id = 32
+label = "Gadget Freak"
+description = "Purchased all the upgrades for one of your weapons in the single player campaign."
+unachieved_description = "Purchase all the upgrades for one of your weapons in the single player campaign."
+gamerscore = 20
+image_id = 6
+flags = 9
+
+[[achievements]]
+id = 33
+label = "Game Hunter"
+description = "Killed an enemy of every type in a single player campaign."
+unachieved_description = "Kill an enemy of every type in a single player campaign."
+gamerscore = 10
+image_id = 7
+flags = 9
+
+[[achievements]]
+id = 34
+label = "Gold Digger"
+description = "Collected all the valuables in a single player campaign."
+unachieved_description = "Collect all the valuables in a single player campaign."
+gamerscore = 30
+image_id = 8
+flags = 9
+
+[[achievements]]
+id = 35
+label = "Gun Nut"
+description = "Collected all the weapons in a single player campaign."
+unachieved_description = "Collect all the weapons in a single player campaign."
+gamerscore = 10
+image_id = 9
+flags = 9
+
+[[achievements]]
+id = 36
+label = "Honorary Geist"
+description = "Spent two hours in the Veil in a single player campaign."
+unachieved_description = "Spend two hours in the Veil in a single player campaign."
+gamerscore = 20
+image_id = 10
+flags = 9
+
+[[achievements]]
+id = 38
+label = "Nerd Rage"
+description = "Completed the single player campaign on Hard or Über difficulty."
+unachieved_description = "Complete the single player campaign on Hard or Über difficulty."
+gamerscore = 20
+image_id = 11
+flags = 9
+
+[[achievements]]
+id = 39
+label = "Librarian"
+description = "Collected all the Tomes of Power in a single player campaign."
+unachieved_description = "Collect all the Tomes of Power in a single player campaign."
+gamerscore = 20
+image_id = 12
+flags = 9
+
+[[achievements]]
+id = 40
+label = "Man About Town"
+description = "Completed all the Downtown missions in a single player campaign."
+unachieved_description = "Complete all the Downtown missions in a single player campaign."
+gamerscore = 20
+image_id = 13
+flags = 9
+
+[[achievements]]
+id = 41
+label = "Blitzkrieg"
+description = "Completed the single player campaign in under 12 hours."
+unachieved_description = "Complete the single player campaign in under 12 hours."
+gamerscore = 30
+image_id = 14
+flags = 9
+
+[[achievements]]
+id = 42
+label = "Master Spy"
+description = "Collected all the Intel in a single player campaign."
+unachieved_description = "Collect all the Intel in a single player campaign."
+gamerscore = 20
+image_id = 15
+flags = 9
+
+[[achievements]]
+id = 43
+label = "Monitor Tan"
+description = "Collected every collectible in a single player campaign."
+unachieved_description = "Collect every collectible in a single player campaign."
+gamerscore = 30
+image_id = 16
+flags = 9
+
+[[achievements]]
+id = 44
+label = "Newbie"
+description = "Completed the Train Station mission in a single player campaign."
+unachieved_description = "Complete the Train Station mission in a single player campaign."
+gamerscore = 10
+image_id = 17
+flags = 9
+
+[[achievements]]
+id = 45
+label = "Rampage"
+description = "Killed 200 enemies with Empower in a single player campaign."
+unachieved_description = "Kill 200 enemies with Empower in a single player campaign."
+gamerscore = 20
+image_id = 18
+flags = 9
+
+[[achievements]]
+id = 46
+label = "Single Quarter"
+description = "Completed the single player campaign with less than three deaths."
+unachieved_description = "Complete the single player campaign with less than three deaths."
+gamerscore = 30
+image_id = 19
+flags = 9
+
+[[achievements]]
+id = 47
+label = "Slumming"
+description = "Completed all the Midtown missions in a single player campaign."
+unachieved_description = "Complete all the Midtown missions in a single player campaign."
+gamerscore = 10
+image_id = 20
+flags = 9
+
+[[achievements]]
+id = 48
+label = "Super Soldier"
+description = "Completed the single player campaign on Über difficulty."
+unachieved_description = "Complete the single player campaign on Über difficulty."
+gamerscore = 30
+image_id = 21
+flags = 9
+
+[[achievements]]
+id = 50
+label = "Time Out"
+description = "Used the Mire power for more than an hour in a single player campaign."
+unachieved_description = "Use the Mire power for more than an hour in a single player campaign."
+gamerscore = 20
+image_id = 22
+flags = 9
+
+[[achievements]]
+id = 51
+label = "Warchest"
+description = "Collected more than $30,000 in a single player campaign."
+unachieved_description = "Collect more than $30,000 in a single player campaign."
+gamerscore = 20
+image_id = 23
+flags = 9
+
+[[achievements]]
+id = 52
+label = "Enemies in a Barrel"
+description = "Killed 3 floating enemies."
+unachieved_description = "Kill 3 floating enemies."
+gamerscore = 20
+image_id = 24
+flags = 11
+
+[[achievements]]
+id = 53
+label = "Career Soldier"
+description = "Reached Rank 25 in multiplayer."
+unachieved_description = "Reach Rank 25 in multiplayer."
+gamerscore = 15
+image_id = 29
+flags = 9
+
+[[achievements]]
+id = 54
+label = "Das Big Man"
+description = "Reached Rank 50 in multiplayer."
+unachieved_description = "Reach Rank 50 in multiplayer."
+gamerscore = 15
+image_id = 31
+flags = 9
+
+[[achievements]]
+id = 55
+label = "Boot Camp"
+description = "Got a kill with each Soldier weapon, the Satchel Charge and Veil Strike in multiplayer."
+unachieved_description = "Get a kill with each Soldier weapon, the Satchel Charge and Veil Strike in multiplayer."
+gamerscore = 30
+image_id = 27
+flags = 9
+
+[[achievements]]
+id = 56
+label = "Heavy-Handed"
+description = "Made 200 kills with either the Panzerschreck or the Flammenwerfer in multiplayer."
+unachieved_description = "Kill 200 enemy players with either the Panzerschreck or the Flammenwerfer in multiplayer."
+gamerscore = 30
+image_id = 34
+flags = 9
+
+[[achievements]]
+id = 57
+label = "Med School"
+description = "Revived a player, supplied a Health Pack, and healed someone using Healing Aura in multiplayer."
+unachieved_description = "Revive a player, supply a Health Pack, and heal someone using Healing Aura in multiplayer."
+gamerscore = 30
+image_id = 38
+flags = 9
+
+[[achievements]]
+id = 58
+label = "Basic Training"
+description = "Completed a primary objective, supplied an Ammo Pack, and used Veil Speed once in multiplayer."
+unachieved_description = "Complete a primary objective, supply an Ammo Pack, and use Veil Speed once in multiplayer."
+gamerscore = 30
+image_id = 26
+flags = 9
+
+[[achievements]]
+id = 59
+label = "Johnny-on-the-spot"
+description = "100 Ammo Packs given out to teammates in multiplayer."
+unachieved_description = "Give 100 Ammo Packs to teammates in multiplayer. "
+gamerscore = 30
+image_id = 36
+flags = 9
+

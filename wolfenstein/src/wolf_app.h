@@ -81,6 +81,7 @@ class WolfApp : public rex::ReXApp {
     wolf::menu::CargarOpciones();  // the options menu's saved choices, over wolf.toml (before the cvars are final)
     DefaultFlag("input_vibracion", "true");
     DefaultFlag("input_vibracion_fuerza", "0.5");
+    DefaultFlag("nfsmw_dk_compresion_profundidad", "false");
 #if !WOLF_DEKO3D
     DefaultFlag("gpu_plugin", "xenos");
 #endif
@@ -110,7 +111,12 @@ class WolfApp : public rex::ReXApp {
 #endif
   }
 
-  // No achievement toast: on the Switch it moves presentation to the UI thread (ds2-nx, ds3-nx).
+  void OnPostLaunchModule(rex::system::XThread*) override {
+    wolf::menu::ConfigurarLogros(&achievements(), user_data_root());
+  }
+
+  // No ImGui achievement toast: on the Switch it moves presentation to the UI thread (ds2-nx, ds3-nx).
+  // Native deko3d achievement toast and viewer are handled in wolf_menu.cpp via FijarSuperposicion.
   std::unique_ptr<rex::ui::AchievementNotificationDialog> CreateAchievementNotificationDialog() override {
     return nullptr;
   }

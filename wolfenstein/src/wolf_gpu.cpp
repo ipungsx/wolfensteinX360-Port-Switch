@@ -801,7 +801,7 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
             // And every draw of that frame in the log, whatever its size (FrameTraceSwap ends it at the next Swap).
             draw_tracing_ = true;
             draw_trace_n_ = 0;
-            draw_trace_cap_ = 3000;
+            draw_trace_cap_ = 4500;
             REXLOG_INFO("[draws] full trace of the next frame (ZL + ZR + Left)");
           }
           AutomaticCollection();
@@ -1271,8 +1271,9 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
     // slices are added up (ONE + ONE). Left uncleared it kept the low-resolution scene drawn there just before, and the
     // light's box (drawn over the scene with that target) showed the scene again as a flat grey pane: the square
     // "light shadows" of 0.1.9. Their color is black: the clear shader's c0 held leftovers (white with any alpha).
+    const uint32_t clear_verts = initiator >> 16;
     const bool clear_xdk2005 = !vs_ && REXCVAR_GET(wolf_borrado_xdk2005) && (initiator & 0x3F) == 8 &&
-                               (initiator >> 16) == 3 &&
+                               clear_verts >= 3 && (clear_verts % 3) == 0 &&
                                (dc16 == 0x8777 || dc16 == 0x8701 ||
                                 (dc16 == 0x0000 && (Register(g::XE_GPU_REG_RB_MODECONTROL) & 0x7) == 4));
     if (clear_xdk2005) {
