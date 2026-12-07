@@ -73,7 +73,7 @@ sdmc:/switch/wolfenstein/
 ---
 
 ### 6. Special Note
-Static recompilation port of **Wolfenstein (2009)** (Xbox 360, Title ID `415607DE`) for **Nintendo Switch** If you want to using an other Region, you have to still just only use default.xex of Title ID `415607DE`
+Static recompilation port of **Wolfenstein (2009)** (Xbox 360, Title ID `415607DE`) for **Nintendo Switch** This recomp using build default.xex of "NTSC-U + PAL", So If you want to using an other Region like "NTSC-U (USA) / PAL-UK (English)" you have to still use this file default.xex from (NTSC-U + PAL)
 
 ## Controls & In-Game Overlay
 
