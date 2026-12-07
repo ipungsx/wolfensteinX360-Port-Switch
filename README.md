@@ -105,3 +105,27 @@ sdmc:/switch/wolfenstein/
 - `wolfenstein/recomp/` — ReXGlue function list and manifest template
 - `wolfenstein/tools/` — ISO extractor (`stage_sd.py`), shader extractor (`extract_shaders.py`), codegen & build scripts
 - `shaders/` — Xenos → HLSL → SPIR-V → Maxwell DKSH shader toolchain
+
+---
+
+## Credits
+
+This port builds directly on the work of the following projects and authors:
+
+- **[ReXGlue SDK](https://github.com/rexglue/rexglue-sdk)** by Tom Clay — Xbox 360 static recompiler and runtime, incorporating components from **[Xenia](https://xenia.jp)** (Ben Vanik and contributors)
+- **[rexglue-sdk-nx](https://github.com/nx-mod/rexglue-sdk-nx)** by nx-mod — Nintendo Switch port of ReXGlue and its Horizon / deko3d backend
+- **[NFSMW-NX](https://github.com/StevensND/nfsmw-nx)** by StevensND — Horizon layer, deko3d renderer (`RenderDk`), and shader compilation tooling
+- **[XenosRecomp](https://github.com/hedge-dev/XenosRecomp)** by hedge-dev and contributors — Xenos microcode to HLSL translator
+- **[SwitchWakerHD](https://github.com/centollOS/SwitchWakerHD)** by centollOS — Vendored `uam` build and Maxwell scheduler patches
+- **[devkitPro](https://devkitpro.org)** — `devkitA64`, `libnx`, `deko3d`, and `uam`
+- **[SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross)** (Khronos Group) and **[DirectXShaderCompiler](https://github.com/microsoft/DirectXShaderCompiler)** (Microsoft)
+
+Full dependency list and license details are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+---
+
+## License & Legal
+
+- **Code License:** Port code in this repository is licensed under **GPL-3.0** ([LICENSE](LICENSE)). SDK patches in `wolfenstein/sdk-patches/` follow the SDK's **BSD-3-Clause** license, and `shaders/XenosRecomp` changes follow **MIT** ([shaders/LICENSE.md](shaders/LICENSE.md)).
+- **No Game Assets:** This repository does not include, distribute, or link to any copyrighted *Wolfenstein (2009)* game files, executables, or assets. Users must supply their own legally owned Xbox 360 copy.
+- **Trademarks:** *Wolfenstein* is a trademark of ZeniMax Media Inc. / id Software. *Nintendo Switch* is a trademark of Nintendo. *Xbox 360* is a trademark of Microsoft. This is an independent, non-commercial fan project and is not affiliated with or endorsed by any of these companies.
