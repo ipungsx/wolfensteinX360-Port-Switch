@@ -443,21 +443,22 @@ void ConfigurarLogros(rex::system::AchievementManager* mgr, const std::filesyste
   }
   std::error_code ec;
   const auto exe_dir = rex::filesystem::GetExecutableFolder();
-  const auto exe_names = exe_dir / "achievements" / "names.toml";
-  const auto user_names = user_root.empty() ? std::filesystem::path{} : (user_root / "achievements" / "names.toml");
+  const auto profile_dir = !user_root.empty() ? user_root : (exe_dir.empty() ? std::filesystem::path{} : (exe_dir / "profile"));
+  const auto profile_names = profile_dir.empty() ? std::filesystem::path{} : (profile_dir / "achievements" / "names.toml");
+  const auto exe_names = exe_dir.empty() ? std::filesystem::path{} : (exe_dir / "achievements" / "names.toml");
 
   bool loaded_names = false;
-  if (!exe_dir.empty() && std::filesystem::exists(exe_names, ec)) {
+  if (!profile_names.empty() && std::filesystem::exists(profile_names, ec)) {
+    loaded_names = mgr->LoadMetadataFile(profile_names);
+    REXLOG_INFO("wolf: loaded achievements/names.toml from {} ({})", profile_names.string(), loaded_names ? "ok" : "fail");
+  } else if (!exe_names.empty() && std::filesystem::exists(exe_names, ec)) {
     loaded_names = mgr->LoadMetadataFile(exe_names);
     REXLOG_INFO("wolf: loaded achievements/names.toml from {} ({})", exe_names.string(), loaded_names ? "ok" : "fail");
-  } else if (!user_names.empty() && std::filesystem::exists(user_names, ec)) {
-    loaded_names = mgr->LoadMetadataFile(user_names);
-    REXLOG_INFO("wolf: loaded achievements/names.toml from {} ({})", user_names.string(), loaded_names ? "ok" : "fail");
   }
 
   const auto lista = mgr->ListAchievements();
-  if (!loaded_names && !lista.empty() && !exe_dir.empty()) {
-    ExportarNamesToml(exe_names, lista);
+  if (!lista.empty() && !profile_names.empty() && !std::filesystem::exists(profile_names, ec)) {
+    ExportarNamesToml(profile_names, lista);
   }
   REXLOG_INFO("wolf: {} achievements ready (open ZL + ZR + Minus -> ACHIEVEMENTS)", lista.size());
 

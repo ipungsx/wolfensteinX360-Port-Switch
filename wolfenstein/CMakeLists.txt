@@ -42,7 +42,7 @@ endif()
 target_include_directories(wolfenstein PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../shaders
                            ${REXSDK_DIR}/thirdparty/xxHash)
 
-set(WOLF_VERSION "0.2.1")
+set(WOLF_VERSION "0.2.8")
 execute_process(COMMAND git rev-parse --short=10 HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
                 OUTPUT_VARIABLE WOLF_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 if(NOT WOLF_COMMIT)

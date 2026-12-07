@@ -1,0 +1,70 @@
+From: wolfenstein-nx
+Subject: [PATCH 29/29] uam: fix Maxwell cross-BB barrier activation stall (patch 8) and bump DKSH compiler ID
+
+Maxwell dependency barriers take one extra clock cycle (stall >= 2) to become active before a
+subsequent instruction waits on them. At the end of a basic block, SchedDataCalculatorGM107::visit
+passes the next block's entry instruction to setDelay before that block has been visited, so its
+wait mask is still 0 (from patch 6) and setDelay emits stall = 1 even though visiting the next
+block later sets wt = 0x3f. On hardware, the next block's entry then executes without waiting on
+the barrier (e.g. MOV R0, RZ clobbering R0 while IPA.MULTIPLY is still reading it), corrupting
+entire 32-thread fragment warps.
+
+Fix setDelay to require stall >= 2 whenever next belongs to another basic block, document patch 8
+in uam/PATCHES.md, and bump IdCompilador() to patches 1-8 so stale caches are invalidated.
+---
+ src/ui/deko3d/cache_dksh.cpp                            |  2 +-
+ thirdparty/uam/PATCHES.md                               | 11 +++++++++++
+ thirdparty/uam/mesa-imported/codegen/nv50_ir_emit_gm107.cpp |  5 ++++-
+ 3 files changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/src/ui/deko3d/cache_dksh.cpp b/src/ui/deko3d/cache_dksh.cpp
+index 0000000..0000000 100644
+--- a/src/ui/deko3d/cache_dksh.cpp
++++ b/src/ui/deko3d/cache_dksh.cpp
+@@ -44,7 +44,7 @@ uint64_t HuellaId() {
+ }  // namespace
+ 
+ std::string IdCompilador() {
+-  return "uam 1.1.0 + SwitchWakerHD 2d147aa (patches 1-7); SPIRV-Cross vulkan-sdk-1.4.363.0; GLSL revision " +
++  return "uam 1.1.0 + SwitchWakerHD 2d147aa (patches 1-8); SPIRV-Cross vulkan-sdk-1.4.363.0; GLSL revision " +
+          std::to_string(kRevisionGlsl);
+ }
+ 
+diff --git a/thirdparty/uam/PATCHES.md b/thirdparty/uam/PATCHES.md
+index 0000000..0000000 100644
+--- a/thirdparty/uam/PATCHES.md
++++ b/thirdparty/uam/PATCHES.md
+@@ -44,6 +44,17 @@ Every change to upstream files is marked `SwitchWakerHD patch N`.
+    specks, no dual issue = clean, same fps. Every instruction now gets its normal stall count instead
+    of a zero-delay pair.
+ 
++8. **Cross-BB barrier activation stall** (`mesa-imported/codegen/nv50_ir_emit_gm107.cpp`,
++   `SchedDataCalculatorGM107::setDelay`): Maxwell dependency barriers need an extra cycle (stall >= 2)
++   to become active before a subsequent instruction waits on them. At the end of a basic block,
++   `visit(BasicBlock*)` passes the next block's first instruction to `setDelay` before that block has
++   been visited; because patch 6 initializes `sched` to 0x7e0 (wt = 0), `getWtDepBar(next)` returns 0
++   and `setDelay` emits stall = 1, even though visiting the next block later sets wt = 0x3f on its
++   entry instruction. On hardware, the next block's entry then executes without waiting on the read or
++   write barrier (e.g. `MOV R0, RZ` overwriting `R0` before `IPA.MULTIPLY R*, a[...], R0` finishes
++   reading it, zeroing whole 32-thread fragment warps). `setDelay` now treats `!next || next->bb != insn->bb`
++   as needing stall >= 2 whenever the instruction emits a read or write barrier.
++
+ Check: `uam_dksh_test` (`-DWWHD_UAM_TEST=ON`) compiles a directory of GLSL files in one process and
+ compares the DKSH bytes with reference files written by the `uam` tool (target `uam_tool`), one
+ process per shader.
+diff --git a/thirdparty/uam/mesa-imported/codegen/nv50_ir_emit_gm107.cpp b/thirdparty/uam/mesa-imported/codegen/nv50_ir_emit_gm107.cpp
+index 0000000..0000000 100644
+--- a/thirdparty/uam/mesa-imported/codegen/nv50_ir_emit_gm107.cpp
++++ b/thirdparty/uam/mesa-imported/codegen/nv50_ir_emit_gm107.cpp
+@@ -4119,7 +4119,10 @@ SchedDataCalculatorGM107::setDelay(Instruction *insn, int delay,
+    if (delay <= GM107_MIN_ISSUE_DELAY && (wr & rd) != 7) {
+       // Barriers take one additional clock cycle to become active on top of
+       // the clock consumed by the instruction producing it.
+-      if (!next) {
++      // SwitchWakerHD patch 8: when next belongs to another basic block, that block has
++      // not been visited yet (so its wait mask is still 0 from patch 6), even though
++      // visit(BasicBlock*) will mark every reachable block entry with wt=0x3f.
++      if (!next || next->bb != insn->bb) {
+          delay = 0x2;
+       } else {
+          int wt = getWtDepBar(next);

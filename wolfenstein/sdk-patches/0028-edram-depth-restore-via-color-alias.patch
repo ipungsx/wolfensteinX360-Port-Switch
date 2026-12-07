@@ -1,21 +1,21 @@
 From: wolfenstein-nx
-Subject: [PATCH 28/28] deko3d: restore EDRAM depth via 3D copy on color-aliased draws and invalidate ZCULL on rect clears
+Subject: [PATCH 28/29] deko3d: preserve stencil on uncompressed Z24S8 resolves/restores and enable depth clamp for Z-fail
 
-Wolfenstein (2009) uses predicated tiling on z=690 (640x720), resolves tiled depth into
-1284A000 (1280x720 Z24S8), then draws a full-screen quad into c0=530 aliasing z=530 to
-restore EDRAM depth. Since color and depth targets are separate DkImages on Switch, copy
-the resolved depth texture into z_dst via Copiar3D (3D engine gl_FragDepth copy, preserving
-HwCompression/ZCULL), and invalidate ZCULL after depth/stencil rectangle clears.
+Wolfenstein (2009) uses predicated tiling on z=690 (640x720), resolves tiled depth+stencil into
+1284A000 (1280x720 Z24S8), then draws a full-screen quad into c0=530 aliasing z=530 to restore
+EDRAM depth and stencil. Since Copiar3D only writes gl_FragDepth and drops the 8-bit stencil plane,
+use dkCmdBufCopyImage for uncompressed Z24S8 -> Z24S8 resolves and EDRAM restores, invalidate ZCULL
+on depth/stencil rectangle clears, and enable depthClampEnable for clip-disabled and Z-fail draws.
 ---
- src/x360/deko/destinos.cpp |  1 +
- src/x360/deko/dibujos.cpp  | 53 ++++++++++++++++++++++++++++++++++++++
- 2 files changed, 54 insertions(+)
+ src/x360/deko/destinos.cpp |  7 ++++++-
+ src/x360/deko/dibujos.cpp  | 65 ++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 71 insertions(+), 1 deletion(-)
 
 diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
 index 0000000..0000000 100644
 --- a/src/x360/deko/destinos.cpp
 +++ b/src/x360/deko/destinos.cpp
-@@ -1475,6 +1475,7 @@ void RenderDk::BorrarRectangulo(ImagenDk& destino, int32_t x0, int32_t y0, int32
+@@ -1476,6 +1476,7 @@ void RenderDk::BorrarRectangulo(ImagenDk& destino, int32_t x0, int32_t y0, int32
    dkCmdBufSetScissors(cmd, 0, &tijera, 1);
    if (destino.profundidad) {
      dkCmdBufClearDepthStencil(cmd, !solo_estencil, z, 0xFF, estencil);
@@ -23,11 +23,34 @@ index 0000000..0000000 100644
    } else {
      dkCmdBufClearColorFloat(cmd, 0, DkColorMask_RGBA, color[0], color[1], color[2], color[3]);
    }
+@@ -1699,8 +1700,12 @@ void RenderDk::CopiarProfundidad(const RegistrosCopia& reg, uint32_t pitch, bool
+     return;
+   }
+   SombraMinimoCopiaDesde(*profundidad);
+-  // On the 3D engine (gl_FragDepth): compressed depth must not go through the copy engine.
+-  if (!Copiar3D(*profundidad, uint32_t(x0), uint32_t(y0), ancho, alto, resuelta->imagen, dx, dy)) {
++  // Uncompressed depth+stencil (Z24S8 -> Z24S8): use the copy engine so both 24-bit depth and 8-bit stencil survive
++  // (Copiar3D only writes gl_FragDepth and drops stencil, breaking predicated-tiling stencil restore).
++  const bool copiar_z_con_dma =
++      !REXCVAR_GET(nfsmw_dk_compresion_profundidad) && profundidad->formato == resuelta->imagen.formato;
++  if (copiar_z_con_dma ||
++      !Copiar3D(*profundidad, uint32_t(x0), uint32_t(y0), ancho, alto, resuelta->imagen, dx, dy)) {
+     MarcarGpu(kGpuCopias);
+     AntesDeTransferir();
+     const DkImageView origen_vista = VistaCompleta(profundidad->imagen);
 diff --git a/src/x360/deko/dibujos.cpp b/src/x360/deko/dibujos.cpp
 index 0000000..0000000 100644
 --- a/src/x360/deko/dibujos.cpp
 +++ b/src/x360/deko/dibujos.cpp
-@@ -1216,6 +1216,59 @@ bool RenderDk::Dibujar(const rex::x360::EstadoDraw& draw) {
+@@ -87,6 +87,7 @@ REXCVAR_DECLARE(bool, nfsmw_sombras_sin_vegetacion);
+ REXCVAR_DECLARE(bool, nfsmw_dk_perfil_barrera);
+ REXCVAR_DECLARE(bool, nfsmw_dk_perfil_variantes);
+ REXCVAR_DECLARE(bool, nfsmw_nativo_ps_solo_alfa);
++REXCVAR_DECLARE(bool, nfsmw_dk_compresion_profundidad);
+ // deko3d only.
+ REXCVAR_DEFINE_BOOL(nfsmw_dk_compilar_en_fondo, true, "NFSMW",
+                     "deko3d: la variante exacta de un vertex shader que no esta en la cache se compila en segundo "
+@@ -1216,6 +1217,65 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
    if (!hay_destino || !pitch) {
      return true;  // writes nothing visible
    }
@@ -35,7 +58,8 @@ index 0000000..0000000 100644
 +  // the game resolves tiled depth (z=690, 640x720) into a 1280x720 depth texture (1284A000), then draws
 +  // a full-screen quad into c0 at the same EDRAM base as z (530) reading that depth texture as raw bytes
 +  // so EDRAM 530 gets the stitched Z24S8 data. Since color and depth targets are separate DkImages here,
-+  // copy the resolved Z24S8 image directly into the depth-stencil target at z_base.
++  // copy the resolved Z24S8 image directly into the depth-stencil target at z_base (via DMA copy engine
++  // when uncompressed so both 24-bit depth and 8-bit stencil survive).
 +  if (claves[0] && ps && !ps->samplers.empty()) {
 +    const uint32_t c0_base = r[gr::XE_GPU_REG_RB_COLOR_INFO] & 0xFFF;
 +    const uint32_t z_info = r[gr::XE_GPU_REG_RB_DEPTH_INFO];
@@ -55,14 +79,20 @@ index 0000000..0000000 100644
 +          AntesDeCambiarDestino(z_dst);
 +          const uint32_t cw = std::min(src.ancho, z_dst->ancho);
 +          const uint32_t ch = std::min(src.alto, z_dst->alto);
-+          if (!Copiar3D(src, 0, 0, cw, ch, *z_dst, 0, 0)) {
++          const bool copiar_z_con_dma =
++              !REXCVAR_GET(nfsmw_dk_compresion_profundidad) && src.formato == z_dst->formato;
++          const bool uso_dma = copiar_z_con_dma || !Copiar3D(src, 0, 0, cw, ch, *z_dst, 0, 0);
++          if (uso_dma) {
++            if (transferencia_sin_barrera_) {
++              BarreraTransferencia();
++              transferencia_sin_barrera_ = false;
++            }
 +            AntesDeTransferir();
 +            DkImageView vista_src, vista_dst;
 +            dkImageViewDefaults(&vista_src, &src.imagen);
 +            dkImageViewDefaults(&vista_dst, &z_dst->imagen);
 +            const DkImageRect rect = {0, 0, 0, cw, ch, 1};
 +            dkCmdBufCopyImage(nucleo_.comandos(), &vista_src, &rect, &vista_dst, &rect, 0);
-+            transferencia_sin_barrera_ = true;
 +            OlvidarEstado();
 +          }
 +          z_dst->borrado_pendiente = false;
@@ -74,8 +104,9 @@ index 0000000..0000000 100644
 +          static bool logged = false;
 +          if (!logged) {
 +            logged = true;
-+            REXLOG_INFO("[deko3d] EDRAM depth restore (3D): {:08X} ({}x{}) -> z={:03X} ({}x{})", tex_base,
-+                        src.ancho, src.alto, z_base, z_dst->ancho, z_dst->alto);
++            REXLOG_INFO("[deko3d] EDRAM depth restore ({}): {:08X} ({}x{}) -> z={:03X} ({}x{})",
++                        uso_dma ? "DMA Z+S" : "3D Z", tex_base, src.ancho, src.alto, z_base, z_dst->ancho,
++                        z_dst->alto);
 +          }
 +        }
 +        break;
@@ -85,5 +116,22 @@ index 0000000..0000000 100644
    const bool destino_sombras = pitch >= 1600 && claves[4] && !claves[0] && !claves[1] && !claves[2] && !claves[3];
  
    // --- Depth bias (GetPreferredFacePolygonOffset and command_processor.cpp's scale, as the Vulkan backend)
--- 
-2.43.0
+@@ -1655,6 +1715,10 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+   }
+ 
+   // --- Fixed state, each block only when it changes
++  const bool zfail_estencil =
++      claves[4] && (control_profundidad & 0x1) &&
++      ((((control_profundidad >> 17) & 0x7) != 0) ||
++       (((control_profundidad >> 7) & 0x1) && (((control_profundidad >> 29) & 0x7) != 0)));
+   {
+     DkRasterizerState rs = Ceros<DkRasterizerState>();
+     dkRasterizerStateDefaults(&rs);
+@@ -1665,6 +1729,7 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+     rs.frontFace = (modo_sc & 0x4) ? DkFrontFace_CW : DkFrontFace_CCW;
+     rs.provokingVertex = DkProvokingVertex_First;  // the Vulkan path's
+     rs.depthBiasEnableMask = con_sesgo ? DkPolygonFlag_All : 0;
++    rs.depthClampEnable = sin_recorte || zfail_estencil;
+     if (!g_.valido || !Iguales(rs, g_.raster)) {
+       dkCmdBufBindRasterizerState(cmd, &rs);
+       g_.raster = rs;

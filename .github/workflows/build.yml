@@ -2,10 +2,6 @@ name: Build Wolfenstein Switch NRO
 
 "on":
   workflow_dispatch:
-  push:
-    branches:
-      - main
-      - master
 
 jobs:
   codegen:
@@ -15,9 +11,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      # The port source (wolfenstein/, shaders/, tools/, toolchain/) is in this repository: it started as
-      # condemnedCOx360-Port-Switch, renamed, and is now Wolfenstein's own.
 
       - name: Setup ReXGlue NX SDK
         run: |
@@ -31,13 +24,20 @@ jobs:
           mkdir -p wolfenstein/out
           cat wolfenstein/sdk-patches/*.patch | sha256sum | cut -d' ' -f1 > wolfenstein/out/sdk-patches.stamp
 
-      - name: Download & Extract default.xex
+      - name: Extract default.xex from private CI source
+        env:
+          WOLF_ISO_GDRIVE_ID: ${{ secrets.WOLF_ISO_GDRIVE_ID }}
         run: |
+          if [ -z "$WOLF_ISO_GDRIVE_ID" ]; then
+            echo "WOLF_ISO_GDRIVE_ID secret is not configured. Provide your own legal default.xex locally and build with wolfenstein/tools/build_linux.sh."
+            exit 1
+          fi
           mkdir -p game
           python3 - << 'PY_EOF'
           import urllib.request, urllib.parse, http.cookiejar, re, os
 
-          url = 'https://drive.google.com/uc?export=download&id=REDACTED_USE_SECRET'
+          file_id = os.environ['WOLF_ISO_GDRIVE_ID']
+          url = f'https://drive.google.com/uc?export=download&id={file_id}'
           cj = http.cookiejar.CookieJar()
           opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
           req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
@@ -61,7 +61,6 @@ jobs:
           length = 14430208
           offset = base + start_sector * SECTOR
 
-          print("Streaming default.xex from Google Drive...")
           with open("game/default.xex", "wb") as f:
               downloaded = 0
               chunk = 4 * 1024 * 1024
@@ -69,7 +68,7 @@ jobs:
                   sz = min(chunk, length - downloaded)
                   f.write(read_range(dl_url, opener, offset + downloaded, sz))
                   downloaded += sz
-          print("Saved game/default.xex successfully.")
+          print("Extracted game/default.xex")
           PY_EOF
           sha256sum game/default.xex
 
