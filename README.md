@@ -72,6 +72,9 @@ sdmc:/switch/wolfenstein/
 
 ---
 
+### 6. Special Note
+Static recompilation port of **Wolfenstein (2009)** (Xbox 360, Title ID `415607DE`) for **Nintendo Switch** If you want to using an other Region, you have to still just only use default.xex of Title ID `415607DE`
+
 ## Controls & In-Game Overlay
 
 - Standard Xbox 360 mapping (switchable between letter and positional A/B/X/Y in the menu).
