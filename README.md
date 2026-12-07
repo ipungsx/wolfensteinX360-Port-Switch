@@ -1,8 +1,12 @@
 # Wolfenstein (2009) — Nintendo Switch Port
 
-Static recompilation port of **Wolfenstein (2009)** (Xbox 360, Title ID `415607DE`) for **Nintendo Switch**, built with [ReXGlue](https://github.com/rexglue/rexglue-sdk) and native **deko3d** rendering.
+Buy me a coffee, and support my next project, Thanks
 
-> **Legal Notice:** This repository contains no copyrighted game files, binaries, or game assets. You must supply your own Xbox 360 copy of *Wolfenstein (2009)* (`default.xex` SHA-256: `100eb52bcefc45822f8cd998217a6cd0a0c1e56e670c64fd3c3922e135ff4445`).
+https://ko-fi.com/ipungsx | https://saweria.co/ipungsx
+
+Static recompilation port of **Wolfenstein (2009)** (Xbox 360) for **Nintendo Switch**, built with [ReXGlue](https://github.com/rexglue/rexglue-sdk) and native **deko3d** rendering.
+
+> **Legal Notice:** This repository contains no copyrighted game files, binaries, or game assets.
 
 ## Requirements
 
