@@ -4,19 +4,6 @@ Static recompilation port of **Wolfenstein (2009)** (Xbox 360, Title ID `415607D
 
 > **Legal Notice:** This repository contains no copyrighted game files, binaries, or game assets. You must supply your own Xbox 360 copy of *Wolfenstein (2009)* (`default.xex` SHA-256: `100eb52bcefc45822f8cd998217a6cd0a0c1e56e670c64fd3c3922e135ff4445`).
 
----
-
-## Status (`v0.2.8`)
-
-- **Renderer:** Native **deko3d** (`RenderDk`) on Tegra X1 / Maxwell with a precompiled Maxwell DKSH shader cache (`4,469` compiled variants from `890` Xbox 360 shaders, 0 failures).
-- **What's fixed in `v0.2.8`:**
-  - **Shadow speckles (`4×8` warp corruption) fixed:** Traced to a Maxwell scheduling bug in `uam` (`SchedDataCalculatorGM107::setDelay`, `sdk-patches/0029`). Dependency barriers on Maxwell require `stall >= 2` before a waiter executes, but at basic-block boundaries `setDelay` inspected the next block's entry before it was visited (wait mask still `0`) and emitted `stall = 1`. In the shadow-mask pixel shaders (`ps 807`, `ps 421`, `ps 664`), `MOV R0, RZ` at the start of the next block then overwrote `R0` (`1/w`) while `IPA.MULTIPLY` was still reading it, zeroing whole 32-thread fragment warps. Fixed in `uam` (patch 8) across all `1,239` affected shaders (`2,671` sites), bumped the DKSH compiler ID (`patches 1-8`) so stale caches are ignored automatically, and rebuilt `shadercache_dksh.bin`.
-  - **Window bright-box artifact fixed:** Wolfenstein's predicated-tiling depth resolve (`CopiarProfundidad`) and color-aliased EDRAM depth restore (`Dibujar`) previously used `Copiar3D` (`gl_FragDepth` only), which dropped the 8-bit stencil plane. Uncompressed `Z24S8` resolves and restores now use `dkCmdBufCopyImage` (`sdk-patches/0028`) so both depth and stencil survive.
-  - **Achievements folder moved to `profile/`:** `profile/achievements/names.toml` is now auto-generated on first boot alongside `profile/achievements/415607DE.toml` (all 49 Xbox 360 achievements).
-  - **Earlier fixes included:** Trainyard `0xCE01` 2 MB virtual-memory commit fix, `x = 640` depth-tile stitching (`0026`), `dsVfetch` for modified `r0.x` shadow-volume vertex shaders (`0027`), half-pitch 4× MSAA clears, and multi-rect stencil clears.
-
----
-
 ## Requirements
 
 - A Nintendo Switch running Atmosphere CFW with **Title Takeover** (hold **R** when launching any installed title — Applet Mode does not provide enough memory; 3 GiB heap is required).
