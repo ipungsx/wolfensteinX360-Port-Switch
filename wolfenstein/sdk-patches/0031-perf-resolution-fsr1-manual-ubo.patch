@@ -3,7 +3,7 @@ Subject: [PATCH 31/31] deko3d: internal resolution scaling, FSR 1 (EASU+RCAS), a
 
 Add internal resolution scaling (nfsmw_dk_escala_resolucion) with separate coordinate vs size
 scaling so 0 never shifts to 1 and partial clears are not scaled twice, AMD FSR 1.0 (EASU + RCAS)
-in the deko3d output pass, and per-layout precomputed/deduplicated manual vertex fetch UBOs.
+in the deko3d output pass, and per-layout precomputed/cached manual vertex fetch UBOs.
 ---
 
 diff --git a/include/rex/x360/render_hooks.h b/include/rex/x360/render_hooks.h
@@ -29,16 +29,23 @@ diff --git a/include/rex/x360/deko/render.h b/include/rex/x360/deko/render.h
    uint32_t capas = 1;  // 6 for a cubemap, the slices of a 3D texture
    uint32_t niveles = 1;
    bool profundidad = false;
-@@ -149,6 +151,8 @@
+@@ -149,6 +151,15 @@
    // bound (vmin..vmax, as the vertex buffers), through the same frame-to-frame store and per-slot dedupe; the stride
    // of those vertices (0: the whole buffer, copied each draw, for fetches at an index the shader computes).
    std::vector<uint32_t> zancadas_manuales;
 +  std::array<uint32_t, 64> ubo_manual_base{};  // precomputed descriptor UBO for inicios == {0,0,0,0}
 +  std::array<uint8_t, 16> ranura_de_manual{};  // storage buffer index (0-3) per manual element k, 0xFF if unused
++  struct CacheUboManual {
++    uint64_t trabajo = UINT64_MAX;
++    std::array<uint32_t, 4> inicios{};
++    DkGpuAddr gpu = 0;
++  };
++  mutable std::array<CacheUboManual, 4> ubo_cache{};
++  mutable uint8_t ubo_cache_next = 0;
  };
  
  class RenderDk final : public DestinosNativos {
-@@ -337,7 +341,9 @@
+@@ -337,7 +348,9 @@
    void BorrarRectangulo(ImagenDk& destino, int32_t x0, int32_t y0, int32_t x1, int32_t y1, const float* color,
                          float z, uint8_t estencil, bool solo_estencil = false);
    bool RectanguloParcial(const ImagenDk& destino, int32_t x0, int32_t y0, int32_t x1, int32_t y1) const {
@@ -49,7 +56,7 @@ diff --git a/include/rex/x360/deko/render.h b/include/rex/x360/deko/render.h
    }
    std::unordered_set<uint64_t> borrados_rectangulo_vistos_;  // BorrarRectangulo: each rectangle logged once
    // The rows of a clear: the useful area, if known.
-@@ -800,8 +806,8 @@
+@@ -800,8 +813,8 @@
    // Output: the guest output pass and the game's gamma ramp
    DkShader vs_salida_{};
    bool vs_salida_valido_ = false;
@@ -60,7 +67,7 @@ diff --git a/include/rex/x360/deko/render.h b/include/rex/x360/deko/render.h
    std::array<std::array<uint16_t, 3>, 256> rampa_juego_{};
    std::array<float, 256 * 4 + 8> rampa_valores_{};
    ImagenDk rampa_tabla_;     // the ramp as a 256x1 RGBA32F texture (kFsRampa)
-@@ -810,6 +816,7 @@
+@@ -810,6 +823,7 @@
    bool graduacion_ = false;
    bool rampa_gamma_ = true;
    bool fxaa_anotado_ = false;
@@ -776,31 +783,30 @@ diff --git a/src/x360/deko/dibujos.cpp b/src/x360/deko/dibujos.cpp
          const deko::AlmacenGeometria::Resultado en_almacen =
              geometria_.Buscar(datos, n, uint64_t(orden), n, [&](uint8_t* destino, uint32_t&, uint32_t&) {
                CopiarVertices(TrabajoCopia{datos, destino, n / 4, orden});
-@@ -1995,26 +2009,34 @@
+@@ -1995,26 +2009,35 @@
        inicios[b] = uint32_t(inicio);
        dkCmdBufBindStorageBuffer(cmd, DkStage_Vertex, uint32_t(b), gpu, n);
      }
 -    const deko::Subida descriptores = nucleo_.Reservar(256, DK_UNIFORM_BUF_ALIGNMENT);
 -    if (!descriptores) {
 -      return Rechazar(13, "sin sitio en el anillo de subida");
--    }
++    DkGpuAddr ubo_gpu = 0;
++    for (const auto& c : entrada->ubo_cache) {
++      if (c.trabajo == trabajo_ && c.inicios == inicios) {
++        ubo_gpu = c.gpu;
++        break;
++      }
+     }
 -    std::array<uint32_t, 64> v{};
 -    for (const EntradaVerticesDk::Manual& m : entrada->manuales) {
 -      if (m.k >= 16) {
 -        continue;
-+    const bool inicios_cero = inicios[0] == 0 && inicios[1] == 0 && inicios[2] == 0 && inicios[3] == 0;
-+    const uint64_t clave_ubo = uint64_t(reinterpret_cast<uintptr_t>(entrada)) ^ UINT64_C(0x55424F4D414E5541);
-+    const uint32_t modo_ubo =
-+        inicios_cero ? 0u : uint32_t(XXH3_64bits(inicios.data(), sizeof(inicios)) | 1ull);
-+    DkGpuAddr ubo_gpu = 0;
-+    uint64_t ya_ubo = 0;
-+    if (dedupe_.Buscar(clave_ubo, 256, modo_ubo, ya_ubo)) {
-+      ubo_gpu = DkGpuAddr(ya_ubo);
-+    } else {
++    if (!ubo_gpu) {
 +      const deko::Subida descriptores = nucleo_.Reservar(256, DK_UNIFORM_BUF_ALIGNMENT);
 +      if (!descriptores) {
 +        return Rechazar(13, "sin sitio en el anillo de subida");
 +      }
++      const bool inicios_cero = inicios[0] == 0 && inicios[1] == 0 && inicios[2] == 0 && inicios[3] == 0;
 +      if (inicios_cero) {
 +        std::memcpy(descriptores.cpu, entrada->ubo_manual_base.data(), sizeof(entrada->ubo_manual_base));
 +      } else {
@@ -820,8 +826,9 @@ diff --git a/src/x360/deko/dibujos.cpp b/src/x360/deko/dibujos.cpp
 -      v[m.k * 4 + 1] = m.offset - inicios[b];
 -      v[m.k * 4 + 2] = m.zancada;
 -      v[m.k * 4 + 3] = m.remapeo;
-+      dedupe_.Anotar(clave_ubo, 256, modo_ubo, uint64_t(descriptores.gpu));
 +      ubo_gpu = descriptores.gpu;
++      entrada->ubo_cache[entrada->ubo_cache_next & 3] = {trabajo_, inicios, ubo_gpu};
++      entrada->ubo_cache_next = uint8_t((entrada->ubo_cache_next + 1) & 3);
      }
 -    std::memcpy(descriptores.cpu, v.data(), sizeof(v));
 -    dkCmdBufBindUniformBuffer(cmd, DkStage_Vertex, 3, descriptores.gpu, 256);
