@@ -34,14 +34,20 @@
 #endif
 
 REXCVAR_DEFINE_INT32(wolf_fsr_modo, 1, "CCO",
-                     "FSR 1 upscaler in the output pass: 0=off, 1=soft, 2=medium, 3=sharp (options menu)")
-    .range(0, 3);
+                     "Output upscaler: 0=off, 1=CAS soft, 2=CAS sharp, 3=FSR 1 soft, 4=FSR 1 sharp (options menu)")
+    .range(0, 4);
 REXCVAR_DEFINE_BOOL(wolf_fxaa, false, "CCO", "FXAA in the output pass (options menu)");
-REXCVAR_DEFINE_INT32(wolf_distancia_vision, 2, "CCO",
-                     "View distance / LOD preset via base360/autoexec.cfg: 0=near, 1=medium, 2=high (options menu)")
-    .range(0, 2);
+REXCVAR_DEFINE_INT32(wolf_distancia_vision, 3, "CCO",
+                     "View distance / LOD preset via base360/autoexec.cfg: 0=very near, 1=near, 2=medium, 3=high")
+    .range(0, 3);
 REXCVAR_DEFINE_INT32(wolf_calidad_sombras, 1, "CCO",
                      "Shadow quality preset: 0=low, 1=medium, 2=high (options menu)")
+    .range(0, 2);
+REXCVAR_DEFINE_INT32(wolf_luces_dinamicas, 2, "CCO",
+                     "Dynamic lights: 0=off, 1=reduced (skip small distant lights), 2=on (options menu)")
+    .range(0, 2);
+REXCVAR_DEFINE_INT32(wolf_particulas, 2, "CCO",
+                     "Particles / additive FX: 0=off, 1=low, 2=on (options menu)")
     .range(0, 2);
 REXCVAR_DEFINE_BOOL(wolf_bloom, true, "CCO", "Bloom blur passes (options menu). false = skipped, less GPU");
 REXCVAR_DEFINE_BOOL(wolf_grano_pelicula, true, "CCO", "The film grain of the composite pass (options menu)");
@@ -52,11 +58,13 @@ REXCVAR_DEFINE_INT32(wolf_gamma, 100, "CCO", "Gamma in the output pass in hundre
     .range(80, 120);
 
 REXCVAR_DECLARE(int32_t, wolf_gpu_portatil_mhz);         // wolf_app.h
+REXCVAR_DECLARE(bool, wolf_oclusion_real);               // wolf_gpu.cpp
 REXCVAR_DECLARE(int32_t, nfsmw_dk_escala_resolucion);    // sdk/src/x360/deko/destinos.cpp
 REXCVAR_DECLARE(int32_t, nfsmw_nativo_anisotropico);     // sdk/src/x360/deko/texturas.cpp
 REXCVAR_DECLARE(bool, nfsmw_sombras_sin_vegetacion);     // sdk/src/x360/deko/destinos.cpp
 REXCVAR_DECLARE(bool, nfsmw_nativo_ps_solo_alfa);        // sdk/src/x360/deko/destinos.cpp
 REXCVAR_DECLARE(bool, nfsmw_nativo_pcf_barato);          // sdk/src/x360/deko/dibujos.cpp
+REXCVAR_DECLARE(bool, nfsmw_nativo_z_temprana);          // sdk/src/x360/deko/dibujos.cpp
 REXCVAR_DECLARE(double, input_vibracion_fuerza);         // sdk/src/input/switch/switch_input_driver.cpp
 REXCVAR_DECLARE(bool, switch_contador_fps);              // sdk/src/input/switch/switch_input_driver.cpp
 
@@ -109,19 +117,22 @@ std::vector<Fila>& Filas() {
   static std::vector<Fila> filas = [] {
     std::vector<Fila> f;
     f.push_back({"RESOLUTION", "nfsmw_dk_escala_resolucion",
-                 {"504P (896x504)", "540P (960x540)", "612P (1088x612)", "720P (1280x720)"},
-                 {"70", "75", "85", "100"},
-                 [] { return Cercano({70, 75, 85, 100}, REXCVAR_GET(nfsmw_dk_escala_resolucion)); },
+                 {"432P (768x432)", "468P (832x468)", "504P (896x504)", "540P (960x540)", "612P (1088x612)",
+                  "720P (1280x720)"},
+                 {"60", "65", "70", "75", "85", "100"},
+                 [] { return Cercano({60, 65, 70, 75, 85, 100}, REXCVAR_GET(nfsmw_dk_escala_resolucion)); },
                  [](size_t i) {
-                   rex::cvar::SetFlagByName("nfsmw_dk_escala_resolucion", std::array{"70", "75", "85", "100"}[i]);
+                   rex::cvar::SetFlagByName("nfsmw_dk_escala_resolucion",
+                                            std::array{"60", "65", "70", "75", "85", "100"}[i]);
                  },
                  true});
-    f.push_back({"UPSCALER", "wolf_fsr_modo", {"OFF", "FSR 1 SOFT", "FSR 1 MED", "FSR 1 SHARP"},
-                 {"0", "1", "2", "3"},
-                 [] { return size_t(std::clamp(REXCVAR_GET(wolf_fsr_modo), 0, 3)); },
+    f.push_back({"UPSCALER", "wolf_fsr_modo", {"OFF", "CAS SOFT", "CAS SHARP", "FSR 1 SOFT", "FSR 1 SHARP"},
+                 {"0", "1", "2", "3", "4"},
+                 [] { return size_t(std::clamp(REXCVAR_GET(wolf_fsr_modo), 0, 4)); },
                  [](size_t i) { REXCVAR_SET(wolf_fsr_modo, int32_t(i)); }, false});
-    f.push_back({"ANTI-ALIASING", "wolf_fxaa", {"OFF", "FXAA"}, {"false", "true"},
-                 [] { return size_t(REXCVAR_GET(wolf_fxaa)); }, [](size_t i) { REXCVAR_SET(wolf_fxaa, i == 1); }, false});
+    f.push_back({"OCCLUSION CULLING", "wolf_oclusion_real", {"OFF", "ON"}, {"false", "true"},
+                 [] { return size_t(REXCVAR_GET(wolf_oclusion_real)); },
+                 [](size_t i) { REXCVAR_SET(wolf_oclusion_real, i == 1); }, false});
     // The handheld GPU clock through Horizon's own profiles (not an overclock). Docked is always 768 MHz.
     f.push_back({"GPU (HANDHELD)", "wolf_gpu_portatil_mhz", {"307 MHZ (STOCK)", "384 MHZ", "460 MHZ"},
                  {"0", "384", "460"},
@@ -131,12 +142,19 @@ std::vector<Fila>& Filas() {
                    REXCVAR_SET(wolf_gpu_portatil_mhz, kMhz[i]);
                  },
                  true});
-    f.push_back({"VIEW DISTANCE", "wolf_distancia_vision", {"NEAR", "MEDIUM", "HIGH"}, {"0", "1", "2"},
-                 [] { return size_t(std::clamp(REXCVAR_GET(wolf_distancia_vision), 0, 2)); },
+    f.push_back({"VIEW DISTANCE", "wolf_distancia_vision", {"VERY NEAR", "NEAR", "MEDIUM", "HIGH"},
+                 {"0", "1", "2", "3"},
+                 [] { return size_t(std::clamp(REXCVAR_GET(wolf_distancia_vision), 0, 3)); },
                  [](size_t i) { REXCVAR_SET(wolf_distancia_vision, int32_t(i)); }, true});
+    f.push_back({"DYNAMIC LIGHTS", "wolf_luces_dinamicas", {"OFF", "REDUCED", "ON"}, {"0", "1", "2"},
+                 [] { return size_t(std::clamp(REXCVAR_GET(wolf_luces_dinamicas), 0, 2)); },
+                 [](size_t i) { REXCVAR_SET(wolf_luces_dinamicas, int32_t(i)); }, false});
     f.push_back({"SHADOW QUALITY", "wolf_calidad_sombras", {"LOW", "MEDIUM", "HIGH"}, {"0", "1", "2"},
                  [] { return size_t(std::clamp(REXCVAR_GET(wolf_calidad_sombras), 0, 2)); },
                  [](size_t i) { AplicarCalidadSombras(int32_t(i)); }, false});
+    f.push_back({"PARTICLES / FX", "wolf_particulas", {"OFF", "LOW", "ON"}, {"0", "1", "2"},
+                 [] { return size_t(std::clamp(REXCVAR_GET(wolf_particulas), 0, 2)); },
+                 [](size_t i) { REXCVAR_SET(wolf_particulas, int32_t(i)); }, false});
     f.push_back({"BLOOM", "wolf_bloom", {"OFF", "ON"}, {"false", "true"},
                  [] { return size_t(REXCVAR_GET(wolf_bloom)); },
                  [](size_t i) { REXCVAR_SET(wolf_bloom, i == 1); }, false});
@@ -146,6 +164,8 @@ std::vector<Fila>& Filas() {
     f.push_back({"FILM GRAIN", "wolf_grano_pelicula", {"OFF", "ON"}, {"false", "true"},
                  [] { return size_t(REXCVAR_GET(wolf_grano_pelicula)); },
                  [](size_t i) { REXCVAR_SET(wolf_grano_pelicula, i == 1); }, false});
+    f.push_back({"ANTI-ALIASING", "wolf_fxaa", {"OFF", "FXAA"}, {"false", "true"},
+                 [] { return size_t(REXCVAR_GET(wolf_fxaa)); }, [](size_t i) { REXCVAR_SET(wolf_fxaa, i == 1); }, false});
     f.push_back({"TEXTURE FILTERING", "nfsmw_nativo_anisotropico", {"TRILINEAR", "2x", "4x", "8x", "16x"},
                  {"0", "2", "4", "8", "16"},
                  [] { return Cercano({0, 2, 4, 8, 16}, REXCVAR_GET(nfsmw_nativo_anisotropico)); },
@@ -153,6 +173,9 @@ std::vector<Fila>& Filas() {
                    rex::cvar::SetFlagByName("nfsmw_nativo_anisotropico", std::array{"0", "2", "4", "8", "16"}[i]);
                  },
                  true});
+    f.push_back({"EARLY-Z OPT", "nfsmw_nativo_z_temprana", {"OFF", "ON"}, {"false", "true"},
+                 [] { return size_t(REXCVAR_GET(nfsmw_nativo_z_temprana)); },
+                 [](size_t i) { REXCVAR_SET(nfsmw_nativo_z_temprana, i == 1); }, false});
     {
       Fila b{"BRIGHTNESS", "wolf_brillo", {}, {}, [] { return size_t(REXCVAR_GET(wolf_brillo) + 5); },
              [](size_t i) { REXCVAR_SET(wolf_brillo, int32_t(i) - 5); }, false};
@@ -313,7 +336,7 @@ void EscribirAutoexecInterno(const std::filesystem::path& game_root, int32_t dis
   if (game_root.empty()) return;
   const auto cfg = game_root / "base360" / "autoexec.cfg";
   std::error_code ec;
-  if (distancia >= 2) {
+  if (distancia >= 3) {
     if (std::filesystem::exists(cfg, ec)) {
       std::ifstream in(cfg);
       std::string first;
@@ -327,6 +350,10 @@ void EscribirAutoexecInterno(const std::filesystem::path& game_root, int32_t dis
   if (!out) return;
   out << "// wolfenstein-nx auto-generated view distance / LOD settings\n";
   if (distancia == 0) {
+    out << "set r_lodBias \"3\"\n";
+    out << "set g_lodDistScale \"0.45\"\n";
+    out << "set r_zfar \"2560\"\n";
+  } else if (distancia == 1) {
     out << "set r_lodBias \"2\"\n";
     out << "set g_lodDistScale \"0.6\"\n";
     out << "set r_zfar \"4096\"\n";

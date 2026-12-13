@@ -85,6 +85,8 @@ REXCVAR_DECLARE(bool, wolf_grano_pelicula);      // wolf_menu.cpp
 REXCVAR_DECLARE(bool, wolf_luz_volumetrica);     // wolf_menu.cpp
 REXCVAR_DECLARE(bool, wolf_bloom);               // wolf_menu.cpp
 REXCVAR_DECLARE(int32_t, wolf_calidad_sombras);  // wolf_menu.cpp
+REXCVAR_DECLARE(int32_t, wolf_luces_dinamicas);  // wolf_menu.cpp
+REXCVAR_DECLARE(int32_t, wolf_particulas);       // wolf_menu.cpp
 REXCVAR_DECLARE(bool, switch_captura_pedida);  // ZL + ZR + Down (sdk/src/input/switch/switch_input_driver.cpp)
 REXCVAR_DECLARE(bool, switch_volcado_pedido);  // ZL + ZR + Left: every resolved texture of the next frame
 REXCVAR_DECLARE(bool, switch_omitir_pedido);   // ZL + ZR + Right: next draw-skipping mode (SkipMode)
@@ -1386,6 +1388,39 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
       const uint32_t modo_draw = Register(rex::graphics::XE_GPU_REG_RB_MODECONTROL) & 0x7;
       const uint32_t dc_draw = Register(rex::graphics::XE_GPU_REG_RB_DEPTHCONTROL);
       if ((pitch_draw == 320 || pitch_draw == 96) && modo_draw == 4 && !(dc_draw & 0x3)) {
+        ++skipped_by_mode_;
+        return;
+      }
+    }
+    const int32_t luces_opt = REXCVAR_GET(wolf_luces_dinamicas);
+    if (luces_opt < 2) {
+      const uint32_t blend_d = Register(rex::graphics::XE_GPU_REG_RB_BLENDCONTROL0);
+      const uint32_t mask_d = Register(rex::graphics::XE_GPU_REG_RB_COLOR_MASK);
+      const uint32_t dc_d = Register(rex::graphics::XE_GPU_REG_RB_DEPTHCONTROL);
+      const bool es_luz_o_estencil =
+          blend_d == 0x01010101 || (!(mask_d & 0xF) && (dc_d & 0x1));
+      if (es_luz_o_estencil) {
+        if (luces_opt == 0) {
+          ++skipped_by_mode_;
+          return;
+        }
+        // REDUCED: skip small distant dynamic lights (scissor area < 12.5% of 1280x720)
+        const uint32_t tl = Register(rex::graphics::XE_GPU_REG_PA_SC_WINDOW_SCISSOR_TL);
+        const uint32_t br = Register(rex::graphics::XE_GPU_REG_PA_SC_WINDOW_SCISSOR_BR);
+        const int32_t sw = int32_t(br & 0x3FFF) - int32_t(tl & 0x3FFF);
+        const int32_t sh = int32_t((br >> 16) & 0x3FFF) - int32_t((tl >> 16) & 0x3FFF);
+        if (sw > 0 && sh > 0 && uint64_t(sw) * uint64_t(sh) < (1280ull * 720ull / 8ull)) {
+          ++skipped_by_mode_;
+          return;
+        }
+      }
+    }
+    const int32_t part_opt = REXCVAR_GET(wolf_particulas);
+    if (part_opt < 2) {
+      const uint32_t blend_p = Register(rex::graphics::XE_GPU_REG_RB_BLENDCONTROL0);
+      const uint32_t mask_p = Register(rex::graphics::XE_GPU_REG_RB_COLOR_MASK);
+      if ((mask_p & 0xF) &&
+          (blend_p == 0x00010106 || (part_opt == 0 && (blend_p == 0x00010706 || blend_p == 0x07060706)))) {
         ++skipped_by_mode_;
         return;
       }

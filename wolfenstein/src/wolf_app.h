@@ -83,8 +83,11 @@ class WolfApp : public rex::ReXApp {
     DefaultFlag("input_vibracion_fuerza", "0.5");
     DefaultFlag("nfsmw_dk_compresion_profundidad", "false");
     DefaultFlag("nfsmw_nativo_leer_resueltas_texels", "0");
-    DefaultFlag("nfsmw_dk_geometria_mb", "96");
+    DefaultFlag("nfsmw_dk_geometria_mb", "48");
+    DefaultFlag("nfsmw_dk_subida_mb", "16");
+    DefaultFlag("nfsmw_nativo_texturas_mb_max", "224");
     DefaultFlag("nfsmw_dk_escala_resolucion", "75");
+    DefaultFlag("wolf_oclusion_real", "true");
 #if !WOLF_DEKO3D
     DefaultFlag("gpu_plugin", "xenos");
 #endif

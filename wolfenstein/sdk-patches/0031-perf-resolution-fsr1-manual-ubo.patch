@@ -1,9 +1,10 @@
 From: wolfenstein-nx
-Subject: [PATCH 31/31] deko3d: internal resolution scaling, FSR 1 (EASU+RCAS), and manual vfetch descriptor UBO caching
+Subject: [PATCH 31/31] deko3d: internal resolution scaling, CAS/FSR 1, stencil clear clamp, and manual vfetch UBO cache
 
 Add internal resolution scaling (nfsmw_dk_escala_resolucion) with separate coordinate vs size
-scaling so 0 never shifts to 1 and partial clears are not scaled twice, AMD FSR 1.0 (EASU + RCAS)
-in the deko3d output pass, and per-layout precomputed/cached manual vertex fetch UBOs.
+scaling so 0 never shifts to 1 and partial clears are not scaled twice, clamp stencil-only clears
+to AltoDeBorrado so off-screen rows are not cleared, add fast 5-tap AMD CAS alongside full FSR 1
+(EASU + RCAS) in the output pass, and use an exact per-layout cache for manual vfetch UBOs.
 ---
 
 diff --git a/include/rex/x360/render_hooks.h b/include/rex/x360/render_hooks.h
@@ -132,7 +133,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
    vec3 rgb_centro = textureLod(origen, uv, 0.0).rgb;
    float luma_centro = dot(rgb_centro, kPesosLuma);
    float luma_no = Luma(uv + vec2(-paso.x, -paso.y));
-@@ -235,15 +257,143 @@
+@@ -235,15 +257,144 @@
    return (luma_b < luma_min || luma_b > luma_max) ? rgb_a : rgb_b;
  }
  
@@ -267,7 +268,8 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
 +  #if EXACTA
 +  texel = FsrRcas(uv, texelFetch(origen, pixel, 0).rgb);
 +  #else
-+  texel = FsrRcas(uv, FsrEasu(uv));
++  vec3 base = (rampa.fsr.w > 0.5) ? FsrEasu(uv) : textureLod(origen, uv, 0.0).rgb;
++  texel = FsrRcas(uv, base);
 +  #endif
 +#elif FXAA
 +  texel = Fxaa(uv);
@@ -279,7 +281,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
  #endif
  #if RAMPA
    ivec3 i = ivec3(texel * 255.0 + 0.5);
-@@ -258,7 +408,6 @@
+@@ -258,7 +409,6 @@
    float saturado = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
    c = mix(vec3(luma), c, 1.0 + rampa.mezcla.y * (1.0 - clamp(saturado, 0.0, 1.0)));
    c = pow(max(c, vec3(0.0001)), vec3(rampa.mezcla.z));
@@ -287,7 +289,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
    float v = rampa.efectos.x;
    c *= (1.0 - v * max(0.0, 1.0 - uv.y / 0.42)) * (1.0 - v * max(0.0, 1.0 - (1.0 - uv.y) / 0.42)) *
         (1.0 - v * max(0.0, 1.0 - uv.x / 0.42)) * (1.0 - v * max(0.0, 1.0 - (1.0 - uv.x) / 0.42));
-@@ -325,8 +474,8 @@
+@@ -325,8 +475,8 @@
  }
  )";
  
@@ -298,7 +300,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
  
  constexpr uint32_t kBytesVolcado = 48u << 20;  // the frame dump's read-back block (PedirVolcado)
  
-@@ -874,7 +1023,10 @@
+@@ -874,7 +1024,10 @@
      return &it->second;
    }
    // The height from the pitch, as the Vulkan path (nfsmw_nativo_destinos.cpp, ObtenerDestino explains why).
@@ -310,7 +312,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
    ImagenDk imagen;
    DkImageFormat formato_host = DkImageFormat_RGBA8_Unorm;
    if (!FormatoDestinoColorDk(formato, formato_host)) {
-@@ -885,11 +1037,15 @@
+@@ -885,11 +1038,15 @@
    if (REXCVAR_GET(nfsmw_dk_compresion_color) && formato_host == DkImageFormat_RGBA8_Unorm) {
      flags |= DkImageFlags_HwCompression;
    }
@@ -328,7 +330,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
    ImagenDk& nueva = destinos_.emplace(clave, imagen).first->second;
    PrepararDestino(nueva);
    return &nueva;
-@@ -904,18 +1060,25 @@
+@@ -904,18 +1061,25 @@
    if (auto it = profundidades_.find(clave); it != profundidades_.end()) {
      return &it->second;
    }
@@ -357,7 +359,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
    ImagenDk& nueva = profundidades_.emplace(clave, imagen).first->second;
    PrepararDestino(nueva);
    return &nueva;
-@@ -934,7 +1097,9 @@
+@@ -934,7 +1098,9 @@
    ++uso_resueltas_;
    if (auto it = resueltas_.find(base); it != resueltas_.end()) {
      Resuelta& r = it->second;
@@ -368,7 +370,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
        if (r.formato_guest != formato || r.imagen.intercambio_rb != intercambio_rb) {
          ++generacion_texturas_;  // changes the swizzle it is sampled with
        }
-@@ -948,7 +1113,7 @@
+@@ -948,7 +1114,7 @@
      if (frontal_.pendiente && frontal_.resuelta == &r) {
        frontal_.pendiente = false;  // it moves: nothing to copy into
      }
@@ -377,7 +379,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
      if (auto o = resueltas_otras_.find(vieja); o != resueltas_otras_.end()) {
        DestruirImagen(o->second.imagen);
        resueltas_otras_.erase(o);
-@@ -984,16 +1149,22 @@
+@@ -984,16 +1150,22 @@
        return &resueltas_.emplace(base, std::move(vuelta)).first->second;
      }
    }
@@ -401,7 +403,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
    r.formato_guest = formato;
    r.uso = uso_resueltas_;
    r.imagen.intercambio_rb = intercambio_rb;
-@@ -1004,8 +1175,8 @@
+@@ -1004,8 +1176,8 @@
    std::fill(std::begin(r.imagen.borrado_color), std::end(r.imagen.borrado_color), 0.0f);
    r.imagen.borrado_pendiente = true;
    HacerBorradoPendiente(r.imagen);
@@ -412,7 +414,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
    ++generacion_texturas_;  // that address is now sampled from the resolved texture
    return &resueltas_.emplace(base, std::move(r)).first->second;
  }
-@@ -1015,9 +1186,12 @@
+@@ -1015,9 +1187,12 @@
    if (!(x0 == 0 && ancho_resolve < pitch && ancho_resolve + 32 > pitch)) {
      return pitch;
    }
@@ -428,7 +430,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
    }
    const auto o = resueltas_otras_.lower_bound(std::make_tuple(base, pitch, alto, 0u));
    if (o != resueltas_otras_.end() && std::get<0>(o->first) == base && std::get<1>(o->first) == pitch &&
-@@ -1042,8 +1216,12 @@
+@@ -1042,8 +1217,12 @@
    }
    const auto it = resueltas_.find(direccion);
    const bool actual = it != resueltas_.end() && it->second.escrita;
@@ -442,7 +444,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
      for (auto o = resueltas_otras_.lower_bound(std::make_tuple(direccion, ancho, alto, 0u));
           o != resueltas_otras_.end() && std::get<0>(o->first) == direccion && std::get<1>(o->first) == ancho &&
           std::get<2>(o->first) == alto;
-@@ -1215,8 +1393,9 @@
+@@ -1215,8 +1394,9 @@
            const uint32_t bytes_tile = 32 * 32 * bpp, por_fila = pitch_destino / 32;
            const uint32_t filas = (alto_destino + 31) / 32;
            for (const auto& [tb, r] : resueltas_) {
@@ -454,7 +456,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
                continue;
              }
              const uint32_t delta = b - tb;
-@@ -1230,24 +1409,28 @@
+@@ -1230,24 +1410,28 @@
          }
        }
        base_resuelta = base & 0x1FFFFFFF;
@@ -495,7 +497,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
        const uint32_t ancho = std::min(pedido_ancho, cabe_ancho);
        const uint32_t alto = std::min(pedido_alto, cabe_alto);
        // A scene larger than its resolved texture (an internal resolution above the front buffer's) is shrunk with
-@@ -1259,16 +1442,16 @@
+@@ -1259,16 +1443,16 @@
        const bool se_lee = maximo_lectura > 0 && uint64_t(ancho) * alto <= uint64_t(maximo_lectura);
        const bool frontal_perezoso = REXCVAR_GET(nfsmw_nativo_frontal_perezoso);  // read each time: the game can switch it (ds2 safe mode)
        const bool frontal = frontal_perezoso && !frontal_apagado_ && base_resuelta == ultimo_frontal_ && !encoger &&
@@ -517,7 +519,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
          if (frontal_.pendiente && frontal_.base != base_resuelta) {
            MaterializarFrontal();
          }
-@@ -1278,22 +1461,22 @@
+@@ -1278,22 +1462,22 @@
          ++resuelta->imagen.version;
          SombraMinimoResueltaEscrita(base_resuelta);
          ++frontales_ahorrados_;
@@ -546,7 +548,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
              dkCmdBufCopyImage(cmd, &origen_vista, &a, &destino_vista, &b, 0);
            }
          }
-@@ -1305,9 +1488,9 @@
+@@ -1305,9 +1489,9 @@
            VolcarResuelta(resuelta->imagen, base_resuelta, resuelta->formato_guest);
          }
          if (encoger) {
@@ -558,7 +560,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
          }
          OlvidarEstado();
        }
-@@ -1451,6 +1634,10 @@
+@@ -1451,10 +1635,17 @@
  
  void RenderDk::BorrarRectangulo(ImagenDk& destino, int32_t x0, int32_t y0, int32_t x1, int32_t y1, const float* color,
                                  float z, uint8_t estencil, bool solo_estencil) {
@@ -569,7 +571,15 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
    x0 = std::max(x0, 0);
    y0 = std::max(y0, 0);
    x1 = std::min(x1, int32_t(destino.ancho));
-@@ -1646,8 +1833,9 @@
+-  y1 = std::min(y1, int32_t(destino.alto));
++  const int32_t max_y = (solo_estencil && destino.profundidad && destino.alto_usado)
++                            ? int32_t(AltoDeBorrado(destino))
++                            : int32_t(destino.alto);
++  y1 = std::min(y1, max_y);
+   if (x1 <= x0 || y1 <= y0) {
+     return;
+   }
+@@ -1646,8 +1837,9 @@
      const uint32_t bytes_tile = 32 * 32 * 4, por_fila = pitch_destino / 32;
      const uint32_t filas = (alto_destino + 31) / 32;
      for (const auto& [tb, r] : resueltas_) {
@@ -581,7 +591,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
          continue;
        }
        const uint32_t delta = base - tb;
-@@ -1666,10 +1854,19 @@
+@@ -1666,10 +1858,19 @@
    if (!resuelta) {
      return;
    }
@@ -605,7 +615,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
      return;
    }
    AsegurarTrabajo();
-@@ -1677,17 +1874,17 @@
+@@ -1677,17 +1878,17 @@
    // What is resolved must be the target's real content: a swap may have taken it away, a clear may be pending, the
    // useful area grows to what is read.
    RestaurarContenido(*profundidad, true);
@@ -628,7 +638,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
                        alto == profundidad->alto && resuelta->imagen.ancho == profundidad->ancho &&
                        resuelta->imagen.alto == profundidad->alto && resuelta->imagen.formato == profundidad->formato;
    if (sin_copia && entero && (borrara || REXCVAR_GET(nfsmw_nativo_intercambiar_sin_borrado))) {
-@@ -1706,13 +1903,13 @@
+@@ -1706,13 +1907,13 @@
    const bool copiar_z_con_dma =
        !REXCVAR_GET(nfsmw_dk_compresion_profundidad) && profundidad->formato == resuelta->imagen.formato;
    if (copiar_z_con_dma ||
@@ -645,7 +655,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
      dkCmdBufCopyImage(nucleo_.comandos(), &origen_vista, &a, &destino_vista, &b, 0);
    }
    resuelta->escrita = true;
-@@ -2119,7 +2316,7 @@
+@@ -2119,7 +2320,7 @@
  }
  
  const DkShader* RenderDk::ShaderRampa(uint32_t variante) {
@@ -654,7 +664,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
    if (rampas_[variante]) {
      return rampas_[variante].get();
    }
-@@ -2131,6 +2328,7 @@
+@@ -2131,6 +2332,7 @@
    glsl += (variante & kRampaExacta) ? "#define EXACTA 1\n" : "#define EXACTA 0\n";
    glsl += (variante & kRampaGraduacion) ? "#define GRADUACION 1\n" : "#define GRADUACION 0\n";
    glsl += (variante & kRampaFxaa) ? "#define FXAA 1\n" : "#define FXAA 0\n";
@@ -662,7 +672,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
    glsl += rampa_gamma_ ? "#define RAMPA 1\n" : "#define RAMPA 0\n";
    glsl += kFsRampa;
    const uint64_t inicio = deko::AhoraNs();
-@@ -2140,9 +2338,9 @@
+@@ -2140,9 +2342,9 @@
      REXLOG_ERROR("[deko3d] no se pudo compilar la variante {} del pixel shader de la salida: {}", variante, r.log);
      return nullptr;
    }
@@ -675,19 +685,19 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
    rampas_[variante] = std::move(shader);
    return rampas_[variante].get();
  }
-@@ -2161,12 +2359,18 @@
+@@ -2161,12 +2363,18 @@
    }
    const bool exacta = ancho_salida == ancho && alto_salida == alto;
    const bool fxaa = hooks_.Fxaa();
-+  const int fsr_modo = std::clamp(hooks_.FsrModo(), 0, 3);
++  const int fsr_modo = std::clamp(hooks_.FsrModo(), 0, 4);
    if (fxaa != fxaa_anotado_) {
      fxaa_anotado_ = fxaa;
      REXLOG_INFO("[deko3d] antialiasing en la salida: {}", fxaa ? "FXAA" : "ninguno");
    }
 +  if (fsr_modo != fsr_anotado_) {
 +    fsr_anotado_ = fsr_modo;
-+    static constexpr const char* kFsrNombres[] = {"OFF", "SOFT", "MEDIUM", "SHARP"};
-+    REXLOG_INFO("[deko3d] escalador FSR 1 en la salida: {}", kFsrNombres[fsr_modo]);
++    static constexpr const char* kFsrNombres[] = {"OFF", "CAS SOFT", "CAS SHARP", "FSR 1 SOFT", "FSR 1 SHARP"};
++    REXLOG_INFO("[deko3d] escalador en la salida: {}", kFsrNombres[fsr_modo]);
 +  }
    const DkShader* fs = ShaderRampa((exacta ? kRampaExacta : 0) | (graduacion_ ? kRampaGraduacion : 0) |
 -                                   (fxaa ? kRampaFxaa : 0));
@@ -695,15 +705,16 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
    if (!fs) {
      fs = ShaderRampa(kRampaExacta);
    }
-@@ -2196,10 +2400,14 @@
+@@ -2196,10 +2404,15 @@
      return false;
    }
    const int32_t desplazamiento[4] = {0, 0, 0, 0};
 -  const float inverso[4] = {1.0f / float(std::max(ancho, 1u)), 1.0f / float(std::max(alto, 1u)), 0.0f, 0.0f};
 +  const float inverso[4] = {1.0f / float(std::max(ancho_salida, 1u)), 1.0f / float(std::max(alto_salida, 1u)),
 +                            1.0f / float(std::max(ancho, 1u)), 1.0f / float(std::max(alto, 1u))};
-+  static constexpr float kFsrNitidez[] = {0.0f, 0.30f, 0.55f, 0.80f};
-+  const float fsr_datos[4] = {kFsrNitidez[fsr_modo], float(std::max(ancho, 1u)), float(std::max(alto, 1u)), 0.0f};
++  static constexpr float kFsrNitidez[] = {0.0f, 0.40f, 0.85f, 0.30f, 0.75f};
++  const float usar_easu = fsr_modo >= 3 ? 1.0f : 0.0f;
++  const float fsr_datos[4] = {kFsrNitidez[fsr_modo], float(std::max(ancho, 1u)), float(std::max(alto, 1u)), usar_easu};
    std::memcpy(ubo.cpu, rampa_valores_.data() + 256 * 4, 8 * sizeof(float));  // mezcla, efectos
    std::memcpy(ubo.cpu + 32, desplazamiento, sizeof(desplazamiento));
    std::memcpy(ubo.cpu + 48, inverso, sizeof(inverso));
@@ -711,7 +722,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
    const uint32_t ranura = VistaDe(origen, 0x688 /* RGBA */, 0x688);
    const uint32_t ranura_tabla = VistaDe(rampa_tabla_, 0x688, 0x688);
    DkCmdBuf cmd = nucleo_.comandos();
-@@ -2290,10 +2498,6 @@
+@@ -2290,10 +2503,6 @@
    const bool desde_destino = frontal_.pendiente && frontal_.base == base;
    const ImagenDk* origen = desde_destino ? frontal_.destino : TexturaResuelta(base);
    if (!origen && !desde_destino) {
@@ -722,7 +733,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
      uint32_t mejor_version = 0;
      for (auto& par : resueltas_) {
        if (par.second.escrita && par.second.imagen.version >= mejor_version) {
-@@ -2309,15 +2513,17 @@
+@@ -2309,15 +2518,17 @@
    } else if (presentador) {
      const uint32_t w = std::min(ancho ? ancho : ancho_origen, ancho_origen);
      const uint32_t h = std::min(alto ? alto : alto_origen, alto_origen);
