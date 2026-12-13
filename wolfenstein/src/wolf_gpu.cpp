@@ -83,6 +83,8 @@
 
 REXCVAR_DECLARE(bool, wolf_grano_pelicula);      // wolf_menu.cpp
 REXCVAR_DECLARE(bool, wolf_luz_volumetrica);     // wolf_menu.cpp
+REXCVAR_DECLARE(bool, wolf_bloom);               // wolf_menu.cpp
+REXCVAR_DECLARE(int32_t, wolf_calidad_sombras);  // wolf_menu.cpp
 REXCVAR_DECLARE(bool, switch_captura_pedida);  // ZL + ZR + Down (sdk/src/input/switch/switch_input_driver.cpp)
 REXCVAR_DECLARE(bool, switch_volcado_pedido);  // ZL + ZR + Left: every resolved texture of the next frame
 REXCVAR_DECLARE(bool, switch_omitir_pedido);   // ZL + ZR + Right: next draw-skipping mode (SkipMode)
@@ -288,8 +290,10 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
       return X_STATUS_SUCCESS;
     }
 #if WOLF_DEKO3D
-    REXCVAR_SET(nfsmw_sombras_sin_vegetacion, false);
-    REXCVAR_SET(nfsmw_nativo_ps_solo_alfa, false);
+    const int32_t sombras = REXCVAR_GET(wolf_calidad_sombras);
+    REXCVAR_SET(nfsmw_sombras_sin_vegetacion, sombras == 0);
+    REXCVAR_SET(nfsmw_nativo_ps_solo_alfa, sombras == 0);
+    REXCVAR_SET(nfsmw_nativo_pcf_barato, sombras < 2);
     REXCVAR_SET(nfsmw_dk_sombras_sesgo_pitch, 960);
     // Telemetry (automatic captures, frame dumps, per-draw traces of light frames, CPU stack sampling) only with
     // telemetria.flag next to the NRO: it costs frames (the stack sampler stops every thread each millisecond).
@@ -1371,11 +1375,20 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
     request.generacion_constantes_ps = generacion_constantes_ps_;
     request.generacion_fetch = generacion_fetch_;
     request.generacion_encuadre = generacion_encuadre_;
-    // The options menu (wolf_menu.cpp): the volumetric light shafts left out, the film grain's strength at 0.
+    // The options menu (wolf_menu.cpp): volumetric light shafts, optional bloom passes, and film grain.
     const uint8_t opcion = ps_ ? ClaseOpcion(ps_) : 0;
     if (opcion == kOpcionLuzVolumetrica && !REXCVAR_GET(wolf_luz_volumetrica)) {
       ++skipped_by_mode_;
       return;
+    }
+    if (!REXCVAR_GET(wolf_bloom)) {
+      const uint32_t pitch_draw = Register(rex::graphics::XE_GPU_REG_RB_SURFACE_INFO) & 0x3FFF;
+      const uint32_t modo_draw = Register(rex::graphics::XE_GPU_REG_RB_MODECONTROL) & 0x7;
+      const uint32_t dc_draw = Register(rex::graphics::XE_GPU_REG_RB_DEPTHCONTROL);
+      if ((pitch_draw == 320 || pitch_draw == 96) && modo_draw == 4 && !(dc_draw & 0x3)) {
+        ++skipped_by_mode_;
+        return;
+      }
     }
     std::array<uint32_t, 4> grano{};
     const bool sin_grano = opcion == kOpcionGrano && !REXCVAR_GET(wolf_grano_pelicula);

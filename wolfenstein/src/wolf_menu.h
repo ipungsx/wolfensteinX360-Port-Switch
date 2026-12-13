@@ -25,7 +25,10 @@ void Instalar();
 // achievements viewer + unlock toast.
 void ConfigurarLogros(rex::system::AchievementManager* mgr, const std::filesystem::path& user_root);
 
-// The renderer's image settings from the menu: FXAA, brightness and gamma in the output pass.
+// Writes id Tech 4 engine CVars (View Distance / LOD) to game_root/base360/autoexec.cfg before XEX launch.
+void EscribirAutoexec(const std::filesystem::path& game_root);
+
+// The renderer's image settings from the menu: FSR 1, FXAA, brightness and gamma in the output pass.
 rex::x360::RenderHooks& Hooks();
 
 }  // namespace wolf::menu

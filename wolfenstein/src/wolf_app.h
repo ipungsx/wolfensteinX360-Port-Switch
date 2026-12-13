@@ -35,7 +35,7 @@
 #endif
 
 // Handheld GPU clock through Horizon's own performance profiles (not an overclock), as ds2-nx and ds3-nx do.
-REXCVAR_DEFINE_INT32(wolf_gpu_portatil_mhz, 460, "CCO",
+REXCVAR_DEFINE_INT32(wolf_gpu_portatil_mhz, 0, "CCO",
                      "GPU in handheld mode through Horizon's performance profiles: 460 or 384 MHz; 0 = leave it "
                      "(307.2 MHz stock)")
     .range(0, 460);
@@ -82,6 +82,9 @@ class WolfApp : public rex::ReXApp {
     DefaultFlag("input_vibracion", "true");
     DefaultFlag("input_vibracion_fuerza", "0.5");
     DefaultFlag("nfsmw_dk_compresion_profundidad", "false");
+    DefaultFlag("nfsmw_nativo_leer_resueltas_texels", "0");
+    DefaultFlag("nfsmw_dk_geometria_mb", "96");
+    DefaultFlag("nfsmw_dk_escala_resolucion", "75");
 #if !WOLF_DEKO3D
     DefaultFlag("gpu_plugin", "xenos");
 #endif
@@ -97,6 +100,7 @@ class WolfApp : public rex::ReXApp {
              " (extract the whole disc with tools/stage_sd.py or extract-xiso)");
       }
     }
+    wolf::menu::EscribirAutoexec(root);
     REXLOG_INFO("wolfenstein: disc at {}; loading {}", root.string(), xex_image);
   }
 

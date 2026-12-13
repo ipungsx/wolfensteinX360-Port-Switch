@@ -1,0 +1,877 @@
+From: wolfenstein-nx
+Subject: [PATCH 31/31] deko3d: internal resolution scaling, FSR 1 (EASU+RCAS), and manual vfetch descriptor UBO caching
+
+Add internal resolution scaling (nfsmw_dk_escala_resolucion) with separate coordinate vs size
+scaling so 0 never shifts to 1 and partial clears are not scaled twice, AMD FSR 1.0 (EASU + RCAS)
+in the deko3d output pass, and per-layout precomputed/deduplicated manual vertex fetch UBOs.
+---
+
+diff --git a/include/rex/x360/render_hooks.h b/include/rex/x360/render_hooks.h
+--- a/include/rex/x360/render_hooks.h
++++ b/include/rex/x360/render_hooks.h
+@@ -47,6 +47,7 @@
+ 
+   // Image settings read in the output pass.
+   virtual bool Fxaa() { return false; }
++  virtual int FsrModo() { return 0; }  // 0 = off, 1 = soft, 2 = medium, 3 = sharp
+   virtual PostProcess Posproceso() { return {}; }
+   virtual uint64_t VersionPosproceso() { return 0; }  // changes when Posproceso() would differ
+ 
+diff --git a/include/rex/x360/deko/render.h b/include/rex/x360/deko/render.h
+--- a/include/rex/x360/deko/render.h
++++ b/include/rex/x360/deko/render.h
+@@ -70,6 +70,8 @@
+   DkImageType tipo = DkImageType_2D;
+   DkImageFormat formato = DkImageFormat_None;
+   uint32_t ancho = 0, alto = 0;
++  uint32_t ancho_guest = 0, alto_guest = 0;
++  float escala = 1.0f;
+   uint32_t capas = 1;  // 6 for a cubemap, the slices of a 3D texture
+   uint32_t niveles = 1;
+   bool profundidad = false;
+@@ -149,6 +151,8 @@
+   // bound (vmin..vmax, as the vertex buffers), through the same frame-to-frame store and per-slot dedupe; the stride
+   // of those vertices (0: the whole buffer, copied each draw, for fetches at an index the shader computes).
+   std::vector<uint32_t> zancadas_manuales;
++  std::array<uint32_t, 64> ubo_manual_base{};  // precomputed descriptor UBO for inicios == {0,0,0,0}
++  std::array<uint8_t, 16> ranura_de_manual{};  // storage buffer index (0-3) per manual element k, 0xFF if unused
+ };
+ 
+ class RenderDk final : public DestinosNativos {
+@@ -337,7 +341,9 @@
+   void BorrarRectangulo(ImagenDk& destino, int32_t x0, int32_t y0, int32_t x1, int32_t y1, const float* color,
+                         float z, uint8_t estencil, bool solo_estencil = false);
+   bool RectanguloParcial(const ImagenDk& destino, int32_t x0, int32_t y0, int32_t x1, int32_t y1) const {
+-    return x0 > 0 || y0 > 0 || x1 < int32_t(destino.ancho) || y1 < int32_t(destino.alto);
++    const uint32_t w = destino.ancho_guest ? destino.ancho_guest : destino.ancho;
++    const uint32_t h = destino.alto_guest ? destino.alto_guest : destino.alto;
++    return x0 > 0 || y0 > 0 || x1 < int32_t(w) || y1 < int32_t(h);
+   }
+   std::unordered_set<uint64_t> borrados_rectangulo_vistos_;  // BorrarRectangulo: each rectangle logged once
+   // The rows of a clear: the useful area, if known.
+@@ -800,8 +806,8 @@
+   // Output: the guest output pass and the game's gamma ramp
+   DkShader vs_salida_{};
+   bool vs_salida_valido_ = false;
+-  std::array<std::unique_ptr<DkShader>, 8> rampas_{};  // by variant: exact, grading, FXAA
+-  std::array<bool, 8> rampas_intentadas_{};
++  std::array<std::unique_ptr<DkShader>, 16> rampas_{};  // by variant: exact, grading, FXAA, FSR 1
++  std::array<bool, 16> rampas_intentadas_{};
+   std::array<std::array<uint16_t, 3>, 256> rampa_juego_{};
+   std::array<float, 256 * 4 + 8> rampa_valores_{};
+   ImagenDk rampa_tabla_;     // the ramp as a 256x1 RGBA32F texture (kFsRampa)
+@@ -810,6 +816,7 @@
+   bool graduacion_ = false;
+   bool rampa_gamma_ = true;
+   bool fxaa_anotado_ = false;
++  int fsr_anotado_ = 0;
+   uint64_t serie_salida_ = UINT64_MAX;  // the guest output image's version, for its descriptor
+   uint32_t ranura_salida_ = 3;            // image descriptor 3: the output pass's source
+ 
+diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
+--- a/src/x360/deko/destinos.cpp
++++ b/src/x360/deko/destinos.cpp
+@@ -121,6 +121,10 @@
+                     "20000 primeras comprobaciones hacen tambien la huella completa: con un solo desacuerdo se apaga "
+                     "solo. false = huella completa cada fotograma")
+     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
++REXCVAR_DEFINE_INT32(nfsmw_dk_escala_resolucion, 100, "NFSMW",
++                     "deko3d: internal resolution scale in percent (50-100) for scene render targets (pitch >= 640)")
++    .range(50, 100)
++    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+ 
+ extern "C" void RexSwitchPerfCount(unsigned id);
+ 
+@@ -133,6 +137,23 @@
+ 
+ namespace {
+ 
++float EscalaResolucion(uint32_t ancho_o_pitch) {
++  static const int32_t pct = REXCVAR_GET(nfsmw_dk_escala_resolucion);
++  if (pct >= 100 || ancho_o_pitch < 640) {
++    return 1.0f;
++  }
++  return float(pct) / 100.0f;
++}
++
++// Coordinate scaling keeps 0 at 0 (never shifts 0 to 1); size scaling clamps to >= 1.
++int32_t EscalarCoord(int32_t coord, float escala) {
++  return escala == 1.0f ? coord : int32_t(std::lround(double(coord) * double(escala)));
++}
++
++uint32_t EscalarTam(uint32_t tam, float escala) {
++  return escala == 1.0f ? tam : std::max<uint32_t>(1u, uint32_t(std::lround(double(tam) * double(escala))));
++}
++
+ namespace gr = rex::graphics;
+ namespace xenos = rex::graphics::xenos;
+ using deko::ContextoSalidaDeko3d;
+@@ -202,7 +223,8 @@
+   vec4 mezcla;   // saturacion, vibracion, 1 / gamma (GRADUACION)
+   vec4 efectos;  // vineta, lineas (GRADUACION)
+   ivec4 desplazamiento;
+-  vec4 inverso;
++  vec4 inverso;  // xy = 1/salida, zw = 1/origen
++  vec4 fsr;      // x = RCAS sharpness (0..1), yz = tamano origen
+ } rampa;
+ layout(location = 0) out vec4 color;
+ 
+@@ -211,7 +233,7 @@
+ float Luma(vec2 uv) { return dot(textureLod(origen, uv, 0.0).rgb, kPesosLuma); }
+ 
+ vec3 Fxaa(vec2 uv) {
+-  vec2 paso = rampa.inverso.xy;
++  vec2 paso = rampa.inverso.zw;
+   vec3 rgb_centro = textureLod(origen, uv, 0.0).rgb;
+   float luma_centro = dot(rgb_centro, kPesosLuma);
+   float luma_no = Luma(uv + vec2(-paso.x, -paso.y));
+@@ -235,15 +257,143 @@
+   return (luma_b < luma_min || luma_b > luma_max) ? rgb_a : rgb_b;
+ }
+ 
++#if FSR
++void FsrEasuSet(inout vec2 dir, inout float len, vec2 pp, bool biS, bool biT, bool biU, bool biV,
++                float lA, float lB, float lC, float lD, float lE) {
++  float w = 0.0;
++  if (biS) w = (1.0 - pp.x) * (1.0 - pp.y);
++  if (biT) w = pp.x * (1.0 - pp.y);
++  if (biU) w = (1.0 - pp.x) * pp.y;
++  if (biV) w = pp.x * pp.y;
++  float dc = lD - lC;
++  float cb = lC - lB;
++  float lenX = max(abs(dc), abs(cb));
++  lenX = lenX > 0.0 ? 1.0 / lenX : 0.0;
++  float dirX = lD - lB;
++  dir.x += dirX * w;
++  lenX = clamp(abs(dirX) * lenX, 0.0, 1.0);
++  lenX *= lenX;
++  len += lenX * w;
++  float ec = lE - lC;
++  float ca = lC - lA;
++  float lenY = max(abs(ec), abs(ca));
++  lenY = lenY > 0.0 ? 1.0 / lenY : 0.0;
++  float dirY = lE - lA;
++  dir.y += dirY * w;
++  lenY = clamp(abs(dirY) * lenY, 0.0, 1.0);
++  lenY *= lenY;
++  len += lenY * w;
++}
++
++void FsrEasuTap(inout vec3 aC, inout float aW, vec2 off, vec2 dir, vec2 len, float lob, float clp, vec3 c) {
++  vec2 v = vec2(dot(off, dir), dot(off, vec2(-dir.y, dir.x))) * len;
++  float d2 = min(dot(v, v), clp);
++  float wB = 0.4 * d2 - 1.0;
++  float wA = lob * d2 - 1.0;
++  wB *= wB;
++  wA *= wA;
++  wB = (25.0 / 16.0) * wB - (25.0 / 16.0 - 1.0);
++  float w = wB * wA;
++  aC += c * w;
++  aW += w;
++}
++
++vec3 FsrEasu(vec2 uv) {
++  vec2 inv = rampa.inverso.zw;
++  vec2 pp = uv * rampa.fsr.yz - 0.5;
++  vec2 fp = floor(pp);
++  pp -= fp;
++  vec2 p0 = (fp + 0.5) * inv;
++  vec3 b = textureLod(origen, p0 + vec2(0.0, -inv.y), 0.0).rgb;
++  vec3 c = textureLod(origen, p0 + vec2(inv.x, -inv.y), 0.0).rgb;
++  vec3 e = textureLod(origen, p0 + vec2(-inv.x, 0.0), 0.0).rgb;
++  vec3 f = textureLod(origen, p0, 0.0).rgb;
++  vec3 g = textureLod(origen, p0 + vec2(inv.x, 0.0), 0.0).rgb;
++  vec3 h = textureLod(origen, p0 + vec2(2.0 * inv.x, 0.0), 0.0).rgb;
++  vec3 i = textureLod(origen, p0 + vec2(-inv.x, inv.y), 0.0).rgb;
++  vec3 j = textureLod(origen, p0 + vec2(0.0, inv.y), 0.0).rgb;
++  vec3 k = textureLod(origen, p0 + vec2(inv.x, inv.y), 0.0).rgb;
++  vec3 l = textureLod(origen, p0 + vec2(2.0 * inv.x, inv.y), 0.0).rgb;
++  vec3 n = textureLod(origen, p0 + vec2(0.0, 2.0 * inv.y), 0.0).rgb;
++  vec3 o = textureLod(origen, p0 + vec2(inv.x, 2.0 * inv.y), 0.0).rgb;
++  float bL = dot(b, kPesosLuma), cL = dot(c, kPesosLuma);
++  float eL = dot(e, kPesosLuma), fL = dot(f, kPesosLuma), gL = dot(g, kPesosLuma), hL = dot(h, kPesosLuma);
++  float iL = dot(i, kPesosLuma), jL = dot(j, kPesosLuma), kL = dot(k, kPesosLuma), lL = dot(l, kPesosLuma);
++  float nL = dot(n, kPesosLuma), oL = dot(o, kPesosLuma);
++  vec2 dir = vec2(0.0);
++  float len = 0.0;
++  FsrEasuSet(dir, len, pp, true, false, false, false, bL, eL, fL, gL, jL);
++  FsrEasuSet(dir, len, pp, false, true, false, false, cL, fL, gL, hL, kL);
++  FsrEasuSet(dir, len, pp, false, false, true, false, fL, iL, jL, kL, nL);
++  FsrEasuSet(dir, len, pp, false, false, false, true, gL, jL, kL, lL, oL);
++  float dirR = dot(dir, dir);
++  bool zro = dirR < (1.0 / 32768.0);
++  dir = zro ? vec2(1.0, 0.0) : dir * inversesqrt(dirR);
++  len = len * 0.5;
++  len *= len;
++  float stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y));
++  vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
++  float lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;
++  float clp = 1.0 / lob;
++  vec3 min4 = min(min(f, g), min(j, k));
++  vec3 max4 = max(max(f, g), max(j, k));
++  vec3 aC = vec3(0.0);
++  float aW = 0.0;
++  FsrEasuTap(aC, aW, vec2(0.0, -1.0) - pp, dir, len2, lob, clp, b);
++  FsrEasuTap(aC, aW, vec2(1.0, -1.0) - pp, dir, len2, lob, clp, c);
++  FsrEasuTap(aC, aW, vec2(-1.0, 0.0) - pp, dir, len2, lob, clp, e);
++  FsrEasuTap(aC, aW, vec2(0.0, 0.0) - pp, dir, len2, lob, clp, f);
++  FsrEasuTap(aC, aW, vec2(1.0, 0.0) - pp, dir, len2, lob, clp, g);
++  FsrEasuTap(aC, aW, vec2(2.0, 0.0) - pp, dir, len2, lob, clp, h);
++  FsrEasuTap(aC, aW, vec2(-1.0, 1.0) - pp, dir, len2, lob, clp, i);
++  FsrEasuTap(aC, aW, vec2(0.0, 1.0) - pp, dir, len2, lob, clp, j);
++  FsrEasuTap(aC, aW, vec2(1.0, 1.0) - pp, dir, len2, lob, clp, k);
++  FsrEasuTap(aC, aW, vec2(2.0, 1.0) - pp, dir, len2, lob, clp, l);
++  FsrEasuTap(aC, aW, vec2(0.0, 2.0) - pp, dir, len2, lob, clp, n);
++  FsrEasuTap(aC, aW, vec2(1.0, 2.0) - pp, dir, len2, lob, clp, o);
++  return clamp(aC / max(aW, 1e-5), min4, max4);
++}
++
++vec3 FsrRcas(vec2 uv, vec3 e) {
++  vec2 inv = rampa.inverso.zw;
++  vec3 b = textureLod(origen, uv + vec2(0.0, -inv.y), 0.0).rgb;
++  vec3 d = textureLod(origen, uv + vec2(-inv.x, 0.0), 0.0).rgb;
++  vec3 f = textureLod(origen, uv + vec2(inv.x, 0.0), 0.0).rgb;
++  vec3 h = textureLod(origen, uv + vec2(0.0, inv.y), 0.0).rgb;
++  float bL = dot(b, kPesosLuma), dL = dot(d, kPesosLuma), eL = dot(e, kPesosLuma);
++  float fL = dot(f, kPesosLuma), hL = dot(h, kPesosLuma);
++  float nz = clamp(abs(0.25 * (bL + dL + fL + hL) - eL) /
++                       max(max(max(bL, dL), max(eL, max(fL, hL))) - min(min(bL, dL), min(eL, min(fL, hL))), 1e-5),
++                   0.0, 1.0);
++  nz = 1.0 - 0.5 * nz;
++  vec3 mn4 = min(min(b, d), min(f, h));
++  vec3 mx4 = max(max(b, d), max(f, h));
++  vec3 mn = min(mn4, e);
++  vec3 mx = max(mx4, e);
++  vec3 hitMin = min(mn, e) / max(4.0 * mx4, vec3(1e-5));
++  vec3 hitMax = (1.0 - max(mx, e)) / max(4.0 * mn4 - 4.0, vec3(-1e-5));
++  vec3 lobeRGB = max(-hitMin, hitMax);
++  float lobe = max(-0.1875, min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0)) * rampa.fsr.x * nz;
++  return clamp((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 0.0, 1.0);
++}
++#endif
++
+ void main() {
+   ivec2 pixel = ivec2(gl_FragCoord.xy) - rampa.desplazamiento.xy;
++  vec2 uv = (vec2(uvec2(pixel)) + 0.5) * rampa.inverso.xy;
+   vec3 texel;
+-#if FXAA
+-  texel = Fxaa((vec2(uvec2(pixel)) + 0.5) * rampa.inverso.xy);
++#if FSR
++  #if EXACTA
++  texel = FsrRcas(uv, texelFetch(origen, pixel, 0).rgb);
++  #else
++  texel = FsrRcas(uv, FsrEasu(uv));
++  #endif
++#elif FXAA
++  texel = Fxaa(uv);
+ #elif EXACTA
+   texel = texelFetch(origen, pixel, 0).rgb;
+ #else
+-  texel = textureLod(origen, (vec2(uvec2(pixel)) + 0.5) * rampa.inverso.xy, 0.0).rgb;
++  texel = textureLod(origen, uv, 0.0).rgb;
+ #endif
+ #if RAMPA
+   ivec3 i = ivec3(texel * 255.0 + 0.5);
+@@ -258,7 +408,6 @@
+   float saturado = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+   c = mix(vec3(luma), c, 1.0 + rampa.mezcla.y * (1.0 - clamp(saturado, 0.0, 1.0)));
+   c = pow(max(c, vec3(0.0001)), vec3(rampa.mezcla.z));
+-  vec2 uv = (vec2(uvec2(pixel)) + 0.5) * rampa.inverso.xy;
+   float v = rampa.efectos.x;
+   c *= (1.0 - v * max(0.0, 1.0 - uv.y / 0.42)) * (1.0 - v * max(0.0, 1.0 - (1.0 - uv.y) / 0.42)) *
+        (1.0 - v * max(0.0, 1.0 - uv.x / 0.42)) * (1.0 - v * max(0.0, 1.0 - (1.0 - uv.x) / 0.42));
+@@ -325,8 +474,8 @@
+ }
+ )";
+ 
+-constexpr uint32_t kRampaExacta = 1, kRampaGraduacion = 2, kRampaFxaa = 4;
+-constexpr uint32_t kBytesUboRampa = 4 * 16;  // mezcla, efectos, desplazamiento, inverso (the ramp is a texture)
++constexpr uint32_t kRampaExacta = 1, kRampaGraduacion = 2, kRampaFxaa = 4, kRampaFsr = 8;
++constexpr uint32_t kBytesUboRampa = 5 * 16;  // mezcla, efectos, desplazamiento, inverso, fsr
+ 
+ constexpr uint32_t kBytesVolcado = 48u << 20;  // the frame dump's read-back block (PedirVolcado)
+ 
+@@ -874,7 +1023,10 @@
+     return &it->second;
+   }
+   // The height from the pitch, as the Vulkan path (nfsmw_nativo_destinos.cpp, ObtenerDestino explains why).
+-  const uint32_t alto = std::min(kAltoMaximoDestino, std::max<uint32_t>(720, (pitch + 15) & ~15u));
++  const uint32_t alto_guest = std::min(kAltoMaximoDestino, std::max<uint32_t>(720, (pitch + 15) & ~15u));
++  const float escala = EscalaResolucion(pitch);
++  const uint32_t ancho_host = EscalarTam(pitch, escala);
++  const uint32_t alto_host = EscalarTam(alto_guest, escala);
+   ImagenDk imagen;
+   DkImageFormat formato_host = DkImageFormat_RGBA8_Unorm;
+   if (!FormatoDestinoColorDk(formato, formato_host)) {
+@@ -885,11 +1037,15 @@
+   if (REXCVAR_GET(nfsmw_dk_compresion_color) && formato_host == DkImageFormat_RGBA8_Unorm) {
+     flags |= DkImageFlags_HwCompression;
+   }
+-  if (!CrearImagen(imagen, DkImageType_2D, formato_host, pitch, alto, 1, 1, flags, "destino de color")) {
++  if (!CrearImagen(imagen, DkImageType_2D, formato_host, ancho_host, alto_host, 1, 1, flags, "destino de color")) {
+     Rechazar(8, "no se pudo crear un destino de render");
+     return nullptr;
+   }
+-  REXLOG_INFO("[deko3d] destino de render base {:03X}, formato {}, {}x{}", base, formato, pitch, alto);
++  imagen.ancho_guest = pitch;
++  imagen.alto_guest = alto_guest;
++  imagen.escala = escala;
++  REXLOG_INFO("[deko3d] destino de render base {:03X}, formato {}, {}x{} (guest {}x{}, escala {:.2f})", base, formato,
++              ancho_host, alto_host, pitch, alto_guest, escala);
+   ImagenDk& nueva = destinos_.emplace(clave, imagen).first->second;
+   PrepararDestino(nueva);
+   return &nueva;
+@@ -904,18 +1060,25 @@
+   if (auto it = profundidades_.find(clave); it != profundidades_.end()) {
+     return &it->second;
+   }
+-  const uint32_t alto = std::min(kAltoMaximoDestino, std::max<uint32_t>(720, (pitch + 15) & ~15u));
++  const uint32_t alto_guest = std::min(kAltoMaximoDestino, std::max<uint32_t>(720, (pitch + 15) & ~15u));
++  const float escala = EscalaResolucion(pitch);
++  const uint32_t ancho_host = EscalarTam(pitch, escala);
++  const uint32_t alto_host = EscalarTam(alto_guest, escala);
+   ImagenDk imagen;
+   // Both guest depth formats (24-bit fixed and float) as D24S8, as the Vulkan path does on the console. No
+   // compression: untested on deko3d, and copies broke it on nouveau (HowToDeko3d.md, section 5.10).
+   static const uint32_t flags_z =
+       DkImageFlags_UsageRender | (REXCVAR_GET(nfsmw_dk_compresion_profundidad) ? DkImageFlags_HwCompression : 0u);
+-  if (!CrearImagen(imagen, DkImageType_2D, DkImageFormat_Z24S8, pitch, alto, 1, 1, flags_z,
++  if (!CrearImagen(imagen, DkImageType_2D, DkImageFormat_Z24S8, ancho_host, alto_host, 1, 1, flags_z,
+                    "destino de profundidad")) {
+     Rechazar(12, "no se pudo crear un destino de profundidad");
+     return nullptr;
+   }
+-  REXLOG_INFO("[deko3d] destino de profundidad base {:03X}, formato {}, {}x{}", base, formato, pitch, alto);
++  imagen.ancho_guest = pitch;
++  imagen.alto_guest = alto_guest;
++  imagen.escala = escala;
++  REXLOG_INFO("[deko3d] destino de profundidad base {:03X}, formato {}, {}x{} (guest {}x{}, escala {:.2f})", base,
++              formato, ancho_host, alto_host, pitch, alto_guest, escala);
+   ImagenDk& nueva = profundidades_.emplace(clave, imagen).first->second;
+   PrepararDestino(nueva);
+   return &nueva;
+@@ -934,7 +1097,9 @@
+   ++uso_resueltas_;
+   if (auto it = resueltas_.find(base); it != resueltas_.end()) {
+     Resuelta& r = it->second;
+-    if (r.imagen.ancho == ancho && r.imagen.alto == alto && r.imagen.formato == formato_host) {
++    const uint32_t rg_w = r.imagen.ancho_guest ? r.imagen.ancho_guest : r.imagen.ancho;
++    const uint32_t rg_h = r.imagen.alto_guest ? r.imagen.alto_guest : r.imagen.alto;
++    if (rg_w == ancho && rg_h == alto && r.imagen.formato == formato_host) {
+       if (r.formato_guest != formato || r.imagen.intercambio_rb != intercambio_rb) {
+         ++generacion_texturas_;  // changes the swizzle it is sampled with
+       }
+@@ -948,7 +1113,7 @@
+     if (frontal_.pendiente && frontal_.resuelta == &r) {
+       frontal_.pendiente = false;  // it moves: nothing to copy into
+     }
+-    const auto vieja = std::make_tuple(base, r.imagen.ancho, r.imagen.alto, uint32_t(r.imagen.formato));
++    const auto vieja = std::make_tuple(base, rg_w, rg_h, uint32_t(r.imagen.formato));
+     if (auto o = resueltas_otras_.find(vieja); o != resueltas_otras_.end()) {
+       DestruirImagen(o->second.imagen);
+       resueltas_otras_.erase(o);
+@@ -984,16 +1149,22 @@
+       return &resueltas_.emplace(base, std::move(vuelta)).first->second;
+     }
+   }
++  const float escala = EscalaResolucion(ancho);
++  const uint32_t ancho_host = EscalarTam(ancho, escala);
++  const uint32_t alto_host = EscalarTam(alto, escala);
+   Resuelta r;
+   // A depth texture has the depth targets' flags (resolves without copy swap their images).
+   const uint32_t flags =
+       profundidad ? DkImageFlags_UsageRender |
+                         (REXCVAR_GET(nfsmw_dk_compresion_profundidad) ? DkImageFlags_HwCompression : 0u)
+                   : DkImageFlags_UsageRender | DkImageFlags_Usage2DEngine;
+-  if (!CrearImagen(r.imagen, DkImageType_2D, formato_host, ancho, alto, 1, 1, flags, "textura resuelta")) {
++  if (!CrearImagen(r.imagen, DkImageType_2D, formato_host, ancho_host, alto_host, 1, 1, flags, "textura resuelta")) {
+     Rechazar(10, "no se pudo crear una textura resuelta");
+     return nullptr;
+   }
++  r.imagen.ancho_guest = ancho;
++  r.imagen.alto_guest = alto;
++  r.imagen.escala = escala;
+   r.formato_guest = formato;
+   r.uso = uso_resueltas_;
+   r.imagen.intercambio_rb = intercambio_rb;
+@@ -1004,8 +1175,8 @@
+   std::fill(std::begin(r.imagen.borrado_color), std::end(r.imagen.borrado_color), 0.0f);
+   r.imagen.borrado_pendiente = true;
+   HacerBorradoPendiente(r.imagen);
+-  REXLOG_INFO("[deko3d] textura resuelta en {:08X}, {}x{}, formato {}{}", base, ancho, alto, formato,
+-              profundidad ? " (profundidad)" : "");
++  REXLOG_INFO("[deko3d] textura resuelta en {:08X}, {}x{} (guest {}x{}), formato {}{}", base, ancho_host, alto_host,
++              ancho, alto, formato, profundidad ? " (profundidad)" : "");
+   ++generacion_texturas_;  // that address is now sampled from the resolved texture
+   return &resueltas_.emplace(base, std::move(r)).first->second;
+ }
+@@ -1015,9 +1186,12 @@
+   if (!(x0 == 0 && ancho_resolve < pitch && ancho_resolve + 32 > pitch)) {
+     return pitch;
+   }
+-  if (const auto it = resueltas_.find(base);
+-      it != resueltas_.end() && it->second.imagen.ancho == pitch && it->second.imagen.alto == alto) {
+-    return pitch;
++  if (const auto it = resueltas_.find(base); it != resueltas_.end()) {
++    const uint32_t w = it->second.imagen.ancho_guest ? it->second.imagen.ancho_guest : it->second.imagen.ancho;
++    const uint32_t h = it->second.imagen.alto_guest ? it->second.imagen.alto_guest : it->second.imagen.alto;
++    if (w == pitch && h == alto) {
++      return pitch;
++    }
+   }
+   const auto o = resueltas_otras_.lower_bound(std::make_tuple(base, pitch, alto, 0u));
+   if (o != resueltas_otras_.end() && std::get<0>(o->first) == base && std::get<1>(o->first) == pitch &&
+@@ -1042,8 +1216,12 @@
+   }
+   const auto it = resueltas_.find(direccion);
+   const bool actual = it != resueltas_.end() && it->second.escrita;
++  const uint32_t actual_w =
++      actual ? (it->second.imagen.ancho_guest ? it->second.imagen.ancho_guest : it->second.imagen.ancho) : 0;
++  const uint32_t actual_h =
++      actual ? (it->second.imagen.alto_guest ? it->second.imagen.alto_guest : it->second.imagen.alto) : 0;
+   // A fetch of another size than the address's last resolve: the image of its size, if one was kept.
+-  if (ancho && alto && (!actual || it->second.imagen.ancho != ancho || it->second.imagen.alto != alto)) {
++  if (ancho && alto && (!actual || actual_w != ancho || actual_h != alto)) {
+     for (auto o = resueltas_otras_.lower_bound(std::make_tuple(direccion, ancho, alto, 0u));
+          o != resueltas_otras_.end() && std::get<0>(o->first) == direccion && std::get<1>(o->first) == ancho &&
+          std::get<2>(o->first) == alto;
+@@ -1215,8 +1393,9 @@
+           const uint32_t bytes_tile = 32 * 32 * bpp, por_fila = pitch_destino / 32;
+           const uint32_t filas = (alto_destino + 31) / 32;
+           for (const auto& [tb, r] : resueltas_) {
+-            if (tb >= b || r.formato_guest != formato_destino || r.imagen.ancho != pitch_destino ||
+-                r.imagen.alto != alto_destino) {
++            const uint32_t rw = r.imagen.ancho_guest ? r.imagen.ancho_guest : r.imagen.ancho;
++            const uint32_t rh = r.imagen.alto_guest ? r.imagen.alto_guest : r.imagen.alto;
++            if (tb >= b || r.formato_guest != formato_destino || rw != pitch_destino || rh != alto_destino) {
+               continue;
+             }
+             const uint32_t delta = b - tb;
+@@ -1230,24 +1409,28 @@
+         }
+       }
+       base_resuelta = base & 0x1FFFFFFF;
+-      // The copy destination gives the texture's pitch (a multiple of 32 texels) and its real height, not its width.
+-      // A resolve from the left edge that is narrower than the pitch by less than 32 texels is the whole texture and
+-      // the rest is padding: the texture is created at that width, or it is sampled across the padding too (with
+-      // nfsmw_resolucion_interna = escena_960x540 the 240-wide bloom lived in a 256-wide texture and the bloom,
+-      // shadows and reflections came out shifted to the left). At 1280x720 every resolved width is a multiple of 32.
+-      // Dead Space 2's final fight resolves boxes around its ghosts from the left edge (0 to 1264) into its full-size
+-      // textures: made 1264 wide, they went into an image of their own while the shaders, fetching 1280x720, read the
+-      // older full one (the scene, the ghost and its mask from another box). AnchoResuelta keeps those in the full one.
+       const uint32_t ancho_resolve = uint32_t(x1 - x0);
+       const uint32_t ancho_textura = AnchoResuelta(base & 0x1FFFFFFF, x0, ancho_resolve, pitch_destino, alto_destino);
+       resuelta = ObtenerResuelta(base & 0x1FFFFFFF, ancho_textura, alto_destino, formato_destino,
+                                  (info_destino >> 24) & 0x1, false);
+     }
+     if (resuelta) {
+-      const uint32_t pedido_ancho = std::min(uint32_t(x1 - x0), destino_render->ancho - uint32_t(x0));
+-      const uint32_t pedido_alto = std::min(uint32_t(y1 - y0), destino_render->alto - uint32_t(y0));
+-      const uint32_t cabe_ancho = resuelta->imagen.ancho > dx ? resuelta->imagen.ancho - dx : 0;
+-      const uint32_t cabe_alto = resuelta->imagen.alto > dy ? resuelta->imagen.alto - dy : 0;
++      const int32_t sx0 = EscalarCoord(x0, destino_render->escala);
++      const int32_t sy0 = EscalarCoord(y0, destino_render->escala);
++      const int32_t sx1 = EscalarCoord(x1, destino_render->escala);
++      const int32_t sy1 = EscalarCoord(y1, destino_render->escala);
++      const uint32_t sdx = uint32_t(std::max(0, EscalarCoord(int32_t(dx), resuelta->imagen.escala)));
++      const uint32_t sdy = uint32_t(std::max(0, EscalarCoord(int32_t(dy), resuelta->imagen.escala)));
++      const uint32_t pedido_ancho =
++          (sx1 > sx0 && uint32_t(sx0) < destino_render->ancho)
++              ? std::min(uint32_t(sx1 - sx0), destino_render->ancho - uint32_t(sx0))
++              : 0;
++      const uint32_t pedido_alto =
++          (sy1 > sy0 && uint32_t(sy0) < destino_render->alto)
++              ? std::min(uint32_t(sy1 - sy0), destino_render->alto - uint32_t(sy0))
++              : 0;
++      const uint32_t cabe_ancho = resuelta->imagen.ancho > sdx ? resuelta->imagen.ancho - sdx : 0;
++      const uint32_t cabe_alto = resuelta->imagen.alto > sdy ? resuelta->imagen.alto - sdy : 0;
+       const uint32_t ancho = std::min(pedido_ancho, cabe_ancho);
+       const uint32_t alto = std::min(pedido_alto, cabe_alto);
+       // A scene larger than its resolved texture (an internal resolution above the front buffer's) is shrunk with
+@@ -1259,16 +1442,16 @@
+       const bool se_lee = maximo_lectura > 0 && uint64_t(ancho) * alto <= uint64_t(maximo_lectura);
+       const bool frontal_perezoso = REXCVAR_GET(nfsmw_nativo_frontal_perezoso);  // read each time: the game can switch it (ds2 safe mode)
+       const bool frontal = frontal_perezoso && !frontal_apagado_ && base_resuelta == ultimo_frontal_ && !encoger &&
+-                           !se_lee && x0 == 0 && y0 == 0 && dx == 0 && dy == 0 && ancho == resuelta->imagen.ancho &&
++                           !se_lee && sx0 == 0 && sy0 == 0 && sdx == 0 && sdy == 0 && ancho == resuelta->imagen.ancho &&
+                            alto == resuelta->imagen.alto;
+       // What the resolve reads must be there: the useful area grows to it, a pending clear is done, the band too.
+-      if (y1 > 0) {
++      if (sy1 > 0) {
+         destino_render->alto_usado =
+-            std::max(destino_render->alto_usado, std::min(uint32_t(y1), destino_render->alto));
++            std::max(destino_render->alto_usado, std::min(uint32_t(sy1), destino_render->alto));
+       }
+       HacerBorradoPendiente(*destino_render);
+-      CompletarBanda(*destino_render, uint32_t(std::max(y1, 0)), false, 0);
+-      if (frontal && uint32_t(x0) < destino_render->ancho && ancho && alto) {
++      CompletarBanda(*destino_render, uint32_t(std::max(sy1, 0)), false, 0);
++      if (frontal && uint32_t(sx0) < destino_render->ancho && ancho && alto) {
+         if (frontal_.pendiente && frontal_.base != base_resuelta) {
+           MaterializarFrontal();
+         }
+@@ -1278,22 +1461,22 @@
+         ++resuelta->imagen.version;
+         SombraMinimoResueltaEscrita(base_resuelta);
+         ++frontales_ahorrados_;
+-      } else if (uint32_t(x0) < destino_render->ancho && uint32_t(y0) < destino_render->alto && ancho && alto) {
++      } else if (uint32_t(sx0) < destino_render->ancho && uint32_t(sy0) < destino_render->alto && ancho && alto) {
+         const DkImageView origen_vista = VistaCompleta(destino_render->imagen);
+         const DkImageView destino_vista = VistaCompleta(resuelta->imagen.imagen);
+         // On the 3D engine, except the shrink (a linear blit) and the small resolves the game reads back (their
+         // read-back is a copy engine transfer: both go there, one after the other, with no barrier between).
+         if (encoger || se_lee ||
+-            !Copiar3D(*destino_render, uint32_t(x0), uint32_t(y0), ancho, alto, resuelta->imagen, dx, dy)) {
++            !Copiar3D(*destino_render, uint32_t(sx0), uint32_t(sy0), ancho, alto, resuelta->imagen, sdx, sdy)) {
+           MarcarGpu(kGpuCopias);
+           AntesDeTransferir();
+           if (encoger) {
+-            const DkImageRect a = {uint32_t(x0), uint32_t(y0), 0, pedido_ancho, pedido_alto, 1};
+-            const DkImageRect b = {dx, dy, 0, cabe_ancho, cabe_alto, 1};
++            const DkImageRect a = {uint32_t(sx0), uint32_t(sy0), 0, pedido_ancho, pedido_alto, 1};
++            const DkImageRect b = {sdx, sdy, 0, cabe_ancho, cabe_alto, 1};
+             dkCmdBufBlitImage(cmd, &origen_vista, &a, &destino_vista, &b, DkBlitFlag_FilterLinear, 0);
+           } else {
+-            const DkImageRect a = {uint32_t(x0), uint32_t(y0), 0, ancho, alto, 1};
+-            const DkImageRect b = {dx, dy, 0, ancho, alto, 1};
++            const DkImageRect a = {uint32_t(sx0), uint32_t(sy0), 0, ancho, alto, 1};
++            const DkImageRect b = {sdx, sdy, 0, ancho, alto, 1};
+             dkCmdBufCopyImage(cmd, &origen_vista, &a, &destino_vista, &b, 0);
+           }
+         }
+@@ -1305,9 +1488,9 @@
+           VolcarResuelta(resuelta->imagen, base_resuelta, resuelta->formato_guest);
+         }
+         if (encoger) {
+-          LeerResuelta(reg, resuelta->imagen, x0, y0, dx, dy, cabe_ancho, cabe_alto);
++          LeerResuelta(reg, resuelta->imagen, sx0, sy0, sdx, sdy, cabe_ancho, cabe_alto);
+         } else {
+-          LeerResuelta(reg, resuelta->imagen, x0, y0, dx, dy, ancho, alto);
++          LeerResuelta(reg, resuelta->imagen, sx0, sy0, sdx, sdy, ancho, alto);
+         }
+         OlvidarEstado();
+       }
+@@ -1451,6 +1634,10 @@
+ 
+ void RenderDk::BorrarRectangulo(ImagenDk& destino, int32_t x0, int32_t y0, int32_t x1, int32_t y1, const float* color,
+                                 float z, uint8_t estencil, bool solo_estencil) {
++  x0 = EscalarCoord(x0, destino.escala);
++  y0 = EscalarCoord(y0, destino.escala);
++  x1 = EscalarCoord(x1, destino.escala);
++  y1 = EscalarCoord(y1, destino.escala);
+   x0 = std::max(x0, 0);
+   y0 = std::max(y0, 0);
+   x1 = std::min(x1, int32_t(destino.ancho));
+@@ -1646,8 +1833,9 @@
+     const uint32_t bytes_tile = 32 * 32 * 4, por_fila = pitch_destino / 32;
+     const uint32_t filas = (alto_destino + 31) / 32;
+     for (const auto& [tb, r] : resueltas_) {
+-      if (tb >= base || r.formato_guest != formato_textura || r.imagen.ancho != pitch_destino ||
+-          r.imagen.alto != alto_destino) {
++      const uint32_t rw = r.imagen.ancho_guest ? r.imagen.ancho_guest : r.imagen.ancho;
++      const uint32_t rh = r.imagen.alto_guest ? r.imagen.alto_guest : r.imagen.alto;
++      if (tb >= base || r.formato_guest != formato_textura || rw != pitch_destino || rh != alto_destino) {
+         continue;
+       }
+       const uint32_t delta = base - tb;
+@@ -1666,10 +1854,19 @@
+   if (!resuelta) {
+     return;
+   }
+-  const uint32_t ancho = std::min({uint32_t(x1 - x0), profundidad->ancho - uint32_t(x0), resuelta->imagen.ancho - dx});
+-  const uint32_t alto = std::min({uint32_t(y1 - y0), profundidad->alto - uint32_t(y0), resuelta->imagen.alto - dy});
+-  if (!ancho || !alto || uint32_t(x0) >= profundidad->ancho || uint32_t(y0) >= profundidad->alto ||
+-      dx >= resuelta->imagen.ancho || dy >= resuelta->imagen.alto) {
++  const int32_t sx0 = EscalarCoord(x0, profundidad->escala);
++  const int32_t sy0 = EscalarCoord(y0, profundidad->escala);
++  const int32_t sx1 = EscalarCoord(x1, profundidad->escala);
++  const int32_t sy1 = EscalarCoord(y1, profundidad->escala);
++  const uint32_t sdx = uint32_t(std::max(0, EscalarCoord(int32_t(dx), resuelta->imagen.escala)));
++  const uint32_t sdy = uint32_t(std::max(0, EscalarCoord(int32_t(dy), resuelta->imagen.escala)));
++  if (sx1 <= sx0 || sy1 <= sy0 || uint32_t(sx0) >= profundidad->ancho || uint32_t(sy0) >= profundidad->alto ||
++      sdx >= resuelta->imagen.ancho || sdy >= resuelta->imagen.alto) {
++    return;
++  }
++  const uint32_t ancho = std::min({uint32_t(sx1 - sx0), profundidad->ancho - uint32_t(sx0), resuelta->imagen.ancho - sdx});
++  const uint32_t alto = std::min({uint32_t(sy1 - sy0), profundidad->alto - uint32_t(sy0), resuelta->imagen.alto - sdy});
++  if (!ancho || !alto) {
+     return;
+   }
+   AsegurarTrabajo();
+@@ -1677,17 +1874,17 @@
+   // What is resolved must be the target's real content: a swap may have taken it away, a clear may be pending, the
+   // useful area grows to what is read.
+   RestaurarContenido(*profundidad, true);
+-  if (y1 > 0) {
+-    profundidad->alto_usado = std::max(profundidad->alto_usado, std::min(uint32_t(y1), profundidad->alto));
++  if (sy1 > 0) {
++    profundidad->alto_usado = std::max(profundidad->alto_usado, std::min(uint32_t(sy1), profundidad->alto));
+   }
+   HacerBorradoPendiente(*profundidad);
+-  CompletarBanda(*profundidad, uint32_t(std::max(y1, 0)), false, 0);
++  CompletarBanda(*profundidad, uint32_t(std::max(sy1, 0)), false, 0);
+   // Read as color bytes somewhere (BytesProfundidad): made now, from the target, with the version this resolve gets.
+   if (bases_bytes_profundidad_.count(base)) {
+-    HacerBytesProfundidad(*profundidad, base, resuelta->imagen, x0, y0, ancho, alto, dx, dy);
++    HacerBytesProfundidad(*profundidad, base, resuelta->imagen, sx0, sy0, ancho, alto, sdx, sdy);
+   }
+   const bool sin_copia = REXCVAR_GET(nfsmw_nativo_resolver_sin_copia);  // read each time: the game can switch it (ds2 safe mode)
+-  const bool entero = x0 == 0 && y0 == 0 && dx == 0 && dy == 0 && ancho == profundidad->ancho &&
++  const bool entero = sx0 == 0 && sy0 == 0 && sdx == 0 && sdy == 0 && ancho == profundidad->ancho &&
+                       alto == profundidad->alto && resuelta->imagen.ancho == profundidad->ancho &&
+                       resuelta->imagen.alto == profundidad->alto && resuelta->imagen.formato == profundidad->formato;
+   if (sin_copia && entero && (borrara || REXCVAR_GET(nfsmw_nativo_intercambiar_sin_borrado))) {
+@@ -1706,13 +1903,13 @@
+   const bool copiar_z_con_dma =
+       !REXCVAR_GET(nfsmw_dk_compresion_profundidad) && profundidad->formato == resuelta->imagen.formato;
+   if (copiar_z_con_dma ||
+-      !Copiar3D(*profundidad, uint32_t(x0), uint32_t(y0), ancho, alto, resuelta->imagen, dx, dy)) {
++      !Copiar3D(*profundidad, uint32_t(sx0), uint32_t(sy0), ancho, alto, resuelta->imagen, sdx, sdy)) {
+     MarcarGpu(kGpuCopias);
+     AntesDeTransferir();
+     const DkImageView origen_vista = VistaCompleta(profundidad->imagen);
+     const DkImageView destino_vista = VistaCompleta(resuelta->imagen.imagen);
+-    const DkImageRect a = {uint32_t(x0), uint32_t(y0), 0, ancho, alto, 1};
+-    const DkImageRect b = {dx, dy, 0, ancho, alto, 1};
++    const DkImageRect a = {uint32_t(sx0), uint32_t(sy0), 0, ancho, alto, 1};
++    const DkImageRect b = {sdx, sdy, 0, ancho, alto, 1};
+     dkCmdBufCopyImage(nucleo_.comandos(), &origen_vista, &a, &destino_vista, &b, 0);
+   }
+   resuelta->escrita = true;
+@@ -2119,7 +2316,7 @@
+ }
+ 
+ const DkShader* RenderDk::ShaderRampa(uint32_t variante) {
+-  variante &= 7;
++  variante &= 15;
+   if (rampas_[variante]) {
+     return rampas_[variante].get();
+   }
+@@ -2131,6 +2328,7 @@
+   glsl += (variante & kRampaExacta) ? "#define EXACTA 1\n" : "#define EXACTA 0\n";
+   glsl += (variante & kRampaGraduacion) ? "#define GRADUACION 1\n" : "#define GRADUACION 0\n";
+   glsl += (variante & kRampaFxaa) ? "#define FXAA 1\n" : "#define FXAA 0\n";
++  glsl += (variante & kRampaFsr) ? "#define FSR 1\n" : "#define FSR 0\n";
+   glsl += rampa_gamma_ ? "#define RAMPA 1\n" : "#define RAMPA 0\n";
+   glsl += kFsRampa;
+   const uint64_t inicio = deko::AhoraNs();
+@@ -2140,9 +2338,9 @@
+     REXLOG_ERROR("[deko3d] no se pudo compilar la variante {} del pixel shader de la salida: {}", variante, r.log);
+     return nullptr;
+   }
+-  REXLOG_INFO("[deko3d] salida: variante {} (exacta {}, graduacion {}, FXAA {}) compilada en {:.1f} ms", variante,
+-              (variante & kRampaExacta) != 0, (variante & kRampaGraduacion) != 0, (variante & kRampaFxaa) != 0,
+-              double(deko::AhoraNs() - inicio) / 1e6);
++  REXLOG_INFO("[deko3d] salida: variante {} (exacta {}, graduacion {}, FXAA {}, FSR {}) compilada en {:.1f} ms",
++              variante, (variante & kRampaExacta) != 0, (variante & kRampaGraduacion) != 0,
++              (variante & kRampaFxaa) != 0, (variante & kRampaFsr) != 0, double(deko::AhoraNs() - inicio) / 1e6);
+   rampas_[variante] = std::move(shader);
+   return rampas_[variante].get();
+ }
+@@ -2161,12 +2359,18 @@
+   }
+   const bool exacta = ancho_salida == ancho && alto_salida == alto;
+   const bool fxaa = hooks_.Fxaa();
++  const int fsr_modo = std::clamp(hooks_.FsrModo(), 0, 3);
+   if (fxaa != fxaa_anotado_) {
+     fxaa_anotado_ = fxaa;
+     REXLOG_INFO("[deko3d] antialiasing en la salida: {}", fxaa ? "FXAA" : "ninguno");
+   }
++  if (fsr_modo != fsr_anotado_) {
++    fsr_anotado_ = fsr_modo;
++    static constexpr const char* kFsrNombres[] = {"OFF", "SOFT", "MEDIUM", "SHARP"};
++    REXLOG_INFO("[deko3d] escalador FSR 1 en la salida: {}", kFsrNombres[fsr_modo]);
++  }
+   const DkShader* fs = ShaderRampa((exacta ? kRampaExacta : 0) | (graduacion_ ? kRampaGraduacion : 0) |
+-                                   (fxaa ? kRampaFxaa : 0));
++                                   (fxaa ? kRampaFxaa : 0) | (fsr_modo > 0 ? kRampaFsr : 0));
+   if (!fs) {
+     fs = ShaderRampa(kRampaExacta);
+   }
+@@ -2196,10 +2400,14 @@
+     return false;
+   }
+   const int32_t desplazamiento[4] = {0, 0, 0, 0};
+-  const float inverso[4] = {1.0f / float(std::max(ancho, 1u)), 1.0f / float(std::max(alto, 1u)), 0.0f, 0.0f};
++  const float inverso[4] = {1.0f / float(std::max(ancho_salida, 1u)), 1.0f / float(std::max(alto_salida, 1u)),
++                            1.0f / float(std::max(ancho, 1u)), 1.0f / float(std::max(alto, 1u))};
++  static constexpr float kFsrNitidez[] = {0.0f, 0.30f, 0.55f, 0.80f};
++  const float fsr_datos[4] = {kFsrNitidez[fsr_modo], float(std::max(ancho, 1u)), float(std::max(alto, 1u)), 0.0f};
+   std::memcpy(ubo.cpu, rampa_valores_.data() + 256 * 4, 8 * sizeof(float));  // mezcla, efectos
+   std::memcpy(ubo.cpu + 32, desplazamiento, sizeof(desplazamiento));
+   std::memcpy(ubo.cpu + 48, inverso, sizeof(inverso));
++  std::memcpy(ubo.cpu + 64, fsr_datos, sizeof(fsr_datos));
+   const uint32_t ranura = VistaDe(origen, 0x688 /* RGBA */, 0x688);
+   const uint32_t ranura_tabla = VistaDe(rampa_tabla_, 0x688, 0x688);
+   DkCmdBuf cmd = nucleo_.comandos();
+@@ -2290,10 +2498,6 @@
+   const bool desde_destino = frontal_.pendiente && frontal_.base == base;
+   const ImagenDk* origen = desde_destino ? frontal_.destino : TexturaResuelta(base);
+   if (!origen && !desde_destino) {
+-    // Fallback: the Swap's frontbuffer address matched no resolved texture. Some titles (e.g. Halo 3) present
+-    // from an address the Swap's fetch constant does not point at, so the exact lookup finds nothing and the
+-    // screen stays black even though a frame was resolved. Show the most-recently written resolved frame
+-    // instead. Titles whose frontbuffer base matches a resolve (NFS) find origen above and never reach this.
+     uint32_t mejor_version = 0;
+     for (auto& par : resueltas_) {
+       if (par.second.escrita && par.second.imagen.version >= mejor_version) {
+@@ -2309,15 +2513,17 @@
+   } else if (presentador) {
+     const uint32_t w = std::min(ancho ? ancho : ancho_origen, ancho_origen);
+     const uint32_t h = std::min(alto ? alto : alto_origen, alto_origen);
+-    presentador->RefreshGuestOutput(w, h, 1280, 720, [&](rex::ui::Presenter::GuestOutputRefreshContext& c) {
++    const uint32_t out_w = (ancho && ancho > w) ? ancho : w;
++    const uint32_t out_h = (alto && alto > h) ? alto : h;
++    presentador->RefreshGuestOutput(out_w, out_h, 1280, 720, [&](rex::ui::Presenter::GuestOutputRefreshContext& c) {
+       llamada = true;
+       auto& contexto = static_cast<ContextoSalidaDeko3d&>(c);
+       contexto.SetIs8bpc(true);
+       const ImagenDk* fuente = origen;
+       if (desde_destino) {
+         // From the target only texel for texel at the same size (it is taller than the front buffer); otherwise, or
+-        // with FXAA, the copy is made now and painted as always.
+-        if (hooks_.Fxaa() || contexto.ancho() != w || contexto.alto() != h) {
++        // with FXAA / FSR 1, the copy is made now and painted as always.
++        if (hooks_.Fxaa() || hooks_.FsrModo() > 0 || contexto.ancho() != w || contexto.alto() != h) {
+           MaterializarFrontal();
+           fuente = TexturaResuelta(base);
+         } else {
+diff --git a/src/x360/deko/dibujos.cpp b/src/x360/deko/dibujos.cpp
+--- a/src/x360/deko/dibujos.cpp
++++ b/src/x360/deko/dibujos.cpp
+@@ -548,6 +548,14 @@
+       m.remapeo = CodigoRemapeo(original, d1 & 0xFFF);
+       m.con_signo = (d1 >> 12) & 0x1;
+       m.entero = (d1 >> 13) & 0x1;
++      if (m.k < 16) {
++        entrada.ranura_de_manual[m.k] = uint8_t(b);
++        entrada.ubo_manual_base[m.k * 4 + 0] =
++            b | (m.formato << 8) | (uint32_t(m.con_signo) << 16) | (uint32_t(m.entero) << 17);
++        entrada.ubo_manual_base[m.k * 4 + 1] = m.offset;
++        entrada.ubo_manual_base[m.k * 4 + 2] = m.zancada;
++        entrada.ubo_manual_base[m.k * 4 + 3] = m.remapeo;
++      }
+       entrada.manuales.push_back(m);
+       continue;
+     }
+@@ -783,6 +791,12 @@
+   ++serie_imagenes_;  // a new pass: the framing cache keys on it
+   g_.pase_serie = serie_imagenes_;
+   pase_escala_ = 1.0f;
++  for (uint32_t i = 0; i < 5; ++i) {
++    if (imagenes[i]) {
++      pase_escala_ = imagenes[i]->escala;
++      break;
++    }
++  }
+   return true;
+ }
+ 
+@@ -1967,7 +1981,7 @@
+       const xenos::Endian orden = static_cast<xenos::Endian>(d1 & 0x3);
+       const uint32_t n = uint32_t(bytes);
+       DkGpuAddr gpu = 0;
+-      if (zancada && geometria_.activo()) {
++      if (geometria_.activo() && (zancada || n <= (2u << 20))) {
+         const deko::AlmacenGeometria::Resultado en_almacen =
+             geometria_.Buscar(datos, n, uint64_t(orden), n, [&](uint8_t* destino, uint32_t&, uint32_t&) {
+               CopiarVertices(TrabajoCopia{datos, destino, n / 4, orden});
+@@ -1995,26 +2009,34 @@
+       inicios[b] = uint32_t(inicio);
+       dkCmdBufBindStorageBuffer(cmd, DkStage_Vertex, uint32_t(b), gpu, n);
+     }
+-    const deko::Subida descriptores = nucleo_.Reservar(256, DK_UNIFORM_BUF_ALIGNMENT);
+-    if (!descriptores) {
+-      return Rechazar(13, "sin sitio en el anillo de subida");
+-    }
+-    std::array<uint32_t, 64> v{};
+-    for (const EntradaVerticesDk::Manual& m : entrada->manuales) {
+-      if (m.k >= 16) {
+-        continue;
++    const bool inicios_cero = inicios[0] == 0 && inicios[1] == 0 && inicios[2] == 0 && inicios[3] == 0;
++    const uint64_t clave_ubo = uint64_t(reinterpret_cast<uintptr_t>(entrada)) ^ UINT64_C(0x55424F4D414E5541);
++    const uint32_t modo_ubo =
++        inicios_cero ? 0u : uint32_t(XXH3_64bits(inicios.data(), sizeof(inicios)) | 1ull);
++    DkGpuAddr ubo_gpu = 0;
++    uint64_t ya_ubo = 0;
++    if (dedupe_.Buscar(clave_ubo, 256, modo_ubo, ya_ubo)) {
++      ubo_gpu = DkGpuAddr(ya_ubo);
++    } else {
++      const deko::Subida descriptores = nucleo_.Reservar(256, DK_UNIFORM_BUF_ALIGNMENT);
++      if (!descriptores) {
++        return Rechazar(13, "sin sitio en el anillo de subida");
++      }
++      if (inicios_cero) {
++        std::memcpy(descriptores.cpu, entrada->ubo_manual_base.data(), sizeof(entrada->ubo_manual_base));
++      } else {
++        std::array<uint32_t, 64> v = entrada->ubo_manual_base;
++        for (const EntradaVerticesDk::Manual& m : entrada->manuales) {
++          if (m.k < 16) {
++            v[m.k * 4 + 1] = m.offset - inicios[entrada->ranura_de_manual[m.k]];
++          }
++        }
++        std::memcpy(descriptores.cpu, v.data(), sizeof(v));
+       }
+-      uint32_t b = 0;
+-      while (entrada->ranuras_manuales[b] != m.ranura) {
+-        ++b;
+-      }
+-      v[m.k * 4 + 0] = b | (m.formato << 8) | (uint32_t(m.con_signo) << 16) | (uint32_t(m.entero) << 17);
+-      v[m.k * 4 + 1] = m.offset - inicios[b];
+-      v[m.k * 4 + 2] = m.zancada;
+-      v[m.k * 4 + 3] = m.remapeo;
++      dedupe_.Anotar(clave_ubo, 256, modo_ubo, uint64_t(descriptores.gpu));
++      ubo_gpu = descriptores.gpu;
+     }
+-    std::memcpy(descriptores.cpu, v.data(), sizeof(v));
+-    dkCmdBufBindUniformBuffer(cmd, DkStage_Vertex, 3, descriptores.gpu, 256);
++    dkCmdBufBindUniformBuffer(cmd, DkStage_Vertex, 3, ubo_gpu, 256);
+   }
+   cortar_etapa(3);
+   DkGpuAddr dir_indices = 0;
+diff --git a/src/x360/deko/texturas.cpp b/src/x360/deko/texturas.cpp
+--- a/src/x360/deko/texturas.cpp
++++ b/src/x360/deko/texturas.cpp
+@@ -14,6 +14,7 @@
+ #include <rex/logging.h>
+ #include <rex/memory/utils.h>
+ 
++#include <cmath>
+ #include <xxhash.h>
+ 
+ #include <algorithm>
+@@ -598,11 +599,14 @@
+   if (!cubo && !volumen) {
+     const uint32_t ancho_fetch = (f[2] & 0x1FFF) + 1, alto_fetch = ((f[2] >> 13) & 0x1FFF) + 1;
+     if (const ImagenDk* resuelta = TexturaResuelta(base & 0x1FFFFFFF, ancho_fetch, alto_fetch)) {
++      const uint32_t w_guest = resuelta->ancho_guest ? resuelta->ancho_guest : resuelta->ancho;
++      const uint32_t h_guest = resuelta->alto_guest ? resuelta->alto_guest : resuelta->alto;
+       // Read taller than it is, at its own width: depth resolves stacked in memory (Dead Space 3's shadow cascades).
+       // Sampled alone, the first cascade was stretched over all of them: wrong sun shadows everywhere.
+-      if (resuelta->profundidad && ancho_fetch == resuelta->ancho && alto_fetch > resuelta->alto &&
+-          alto_fetch % resuelta->alto == 0 && alto_fetch / resuelta->alto <= 4) {
+-        if (const ImagenDk* apilada = ResueltaApilada(base & 0x1FFFFFFF, *resuelta, alto_fetch)) {
++      if (resuelta->profundidad && ancho_fetch == w_guest && alto_fetch > h_guest &&
++          alto_fetch % h_guest == 0 && alto_fetch / h_guest <= 4) {
++        const uint32_t alto_apilada = uint32_t(std::max<int64_t>(1, std::llround(double(alto_fetch) * resuelta->escala)));
++        if (const ImagenDk* apilada = ResueltaApilada(base & 0x1FFFFFFF, *resuelta, alto_apilada)) {
+           resuelta = apilada;
+           valido_hasta = fotograma_ ? fotograma_ - 1 : 0;  // looked at again on every draw, as the corners below
+         }
+@@ -611,9 +615,13 @@
+       // 640-wide textures; sampled whole, the final image came out in stretched vertical strips). Depth too: Dead
+       // Space 3's half-size depth is resolved 640 wide and read as 576x360; sampled whole, its ambient occlusion and
+       // depth of field were squeezed to 0.9 of the screen (outlines of the characters beside them).
+-      if (ancho_fetch <= resuelta->ancho && alto_fetch <= resuelta->alto &&
+-          (ancho_fetch < resuelta->ancho || alto_fetch < resuelta->alto)) {
+-        if (const ImagenDk* recortada = ResueltaRecortada(*resuelta, ancho_fetch, alto_fetch)) {
++      if (ancho_fetch <= w_guest && alto_fetch <= h_guest &&
++          (ancho_fetch < w_guest || alto_fetch < h_guest)) {
++        const uint32_t w_rec =
++            std::min(resuelta->ancho, uint32_t(std::max<int64_t>(1, std::llround(double(ancho_fetch) * resuelta->escala))));
++        const uint32_t h_rec =
++            std::min(resuelta->alto, uint32_t(std::max<int64_t>(1, std::llround(double(alto_fetch) * resuelta->escala))));
++        if (const ImagenDk* recortada = ResueltaRecortada(*resuelta, w_rec, h_rec)) {
+           resuelta = recortada;
+           // Looked at again on every draw: a resolve later in the frame must reach the copy.
+           valido_hasta = fotograma_ ? fotograma_ - 1 : 0;

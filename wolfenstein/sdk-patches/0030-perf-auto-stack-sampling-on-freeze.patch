@@ -1,0 +1,53 @@
+From: wolfenstein-nx
+Subject: [PATCH 30/30] switch_perf: start stack sampling by itself when no frame is presented for 3 s
+
+A random gameplay hang cannot wait for perfil_pilas.flag, and the ZL+ZR+R shortcut is read by the
+input path, which freezes with the game. The profiler now watches the presented frame counter and
+turns on 1 ms stack sampling after 3 s without frames, then turns it off again when frames return.
+---
+
+diff --git a/src/ui/switch_perf.cpp b/src/ui/switch_perf.cpp
+--- a/src/ui/switch_perf.cpp
++++ b/src/ui/switch_perf.cpp
+@@ -851,7 +851,41 @@
+ 
+   size_t rr = 0;
+   size_t mode_index = 0;
++  /*
++   * Freeze watch: if no frame is presented for 3 s, stack sampling turns on by itself. A random
++   * hang cannot wait for perfil_pilas.flag, and ZL+ZR+R is read by the input path, which may be
++   * frozen with the game. It turns off again when frames come back, only if it turned it on.
++   */
++  constexpr u64 kCongeladoSegundos = 3;
++  u64 congelado_presentados = g_counters[0].load(std::memory_order_relaxed);
++  u64 congelado_desde = armGetSystemTick();
++  bool congelado_auto = false;
+   while (true) {
++    {
++      const u64 ahora_c = armGetSystemTick();
++      const u64 presentados_c = g_counters[0].load(std::memory_order_relaxed);
++      if (presentados_c != congelado_presentados) {
++        congelado_presentados = presentados_c;
++        congelado_desde = ahora_c;
++        if (congelado_auto) {
++          congelado_auto = false;
++          g_muestrear_pilas.store(false, std::memory_order_relaxed);
++          if (FILE* f = std::fopen(ReportPath().c_str(), "a")) {
++            std::fprintf(f, "\nMuestreo de pilas: desactivado (vuelven los fotogramas)\n");
++            std::fclose(f);
++          }
++        }
++      } else if (!congelado_auto && !g_muestrear_pilas.load(std::memory_order_relaxed) &&
++                 ahora_c - congelado_desde >= kCongeladoSegundos * tick_freq) {
++        congelado_auto = true;
++        g_muestrear_pilas.store(true, std::memory_order_relaxed);
++        if (FILE* f = std::fopen(ReportPath().c_str(), "a")) {
++          std::fprintf(f, "\nMuestreo de pilas: activo (1 ms) - %llu s sin presentar fotogramas\n",
++                       static_cast<unsigned long long>(kCongeladoSegundos));
++          std::fclose(f);
++        }
++      }
++    }
+     sample_stacks = g_muestrear_pilas.load(std::memory_order_relaxed);
+     __real_svcSleepThread(sample_stacks ? kSampleIntervalNs : kPassiveIntervalNs);
+ 
