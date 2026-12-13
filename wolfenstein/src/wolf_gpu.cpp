@@ -81,6 +81,7 @@
 #define XXH_INLINE_ALL
 #include <xxhash.h>
 
+REXCVAR_DECLARE(bool, wolf_single_tile);         // wolf_menu.cpp
 REXCVAR_DECLARE(bool, wolf_grano_pelicula);      // wolf_menu.cpp
 REXCVAR_DECLARE(bool, wolf_luz_volumetrica);     // wolf_menu.cpp
 REXCVAR_DECLARE(bool, wolf_bloom);               // wolf_menu.cpp
@@ -743,7 +744,9 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
 
   void PacketType3(Reader& data, uint32_t packet, uint32_t count, int depth) {
     const uint32_t opcode = (packet >> 8) & 0x7F;
-    if ((packet & 0x1) && (!(bin_select_ & bin_mask_) || opcode == xenos::PM4_XE_SWAP)) {
+    const uint64_t effective_select =
+        (REXCVAR_GET(wolf_single_tile) && bin_select_ == 1) ? (bin_select_ | 2ull) : bin_select_;
+    if ((packet & 0x1) && (!(effective_select & bin_mask_) || opcode == xenos::PM4_XE_SWAP)) {
 #if WOLF_DEKO3D
       ++frame_.predicated_skipped;
 #endif
@@ -1048,6 +1051,16 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
           WriteRegister(rex::graphics::XE_GPU_REG_VGT_DMA_SIZE, data.Read());
         }
         if (!EnsureRenderer()) break;
+        const bool single_tile = REXCVAR_GET(wolf_single_tile);
+        if (single_tile && bin_select_ == 2) {
+          const uint32_t sinfo = Register(rex::graphics::XE_GPU_REG_RB_SURFACE_INFO);
+          const uint32_t sp = sinfo & 0x3FFF;
+          const uint32_t sm = (sinfo >> 16) & 0x3;
+          if (sp == 640 || (sm == 2 && sp == 320)) {
+            ++frame_.predicated_skipped;
+            break;  // Tile 1 already rendered & resolved in Tile 0 (single-tile 1x mode)
+          }
+        }
         // A copy-mode draw is a resolve and/or a clear.
         if (rex::x360::EsCopia(registers_.data())) {
           FlushDeferredClears(false);  // a copy reads what the clear left: done whole first
@@ -1066,7 +1079,25 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
                         (Register(g::XE_GPU_REG_RB_COPY_DEST_PITCH) >> 16) & 0x3FFF,
                         (Register(g::XE_GPU_REG_RB_COPY_DEST_INFO) >> 7) & 0x3F);
           }
-          destinos_->Copiar(rex::x360::LeerRegistrosCopia(registers_.data()));
+          rex::x360::RegistrosCopia reg = rex::x360::LeerRegistrosCopia(registers_.data());
+          if (single_tile && bin_select_ == 1 && (reg.rb_surface_info & 0x3FFF) == 640 &&
+              (reg.rb_copy_dest_pitch & 0x3FFF) == 1280 && (reg.pa_sc_window_offset & 0x7FFF) == 0) {
+            reg.rb_surface_info = (reg.rb_surface_info & ~0x3FFFu) | 1280u;
+            if ((reg.pa_sc_window_scissor_br & 0x3FFF) == 640) {
+              reg.pa_sc_window_scissor_br = (reg.pa_sc_window_scissor_br & ~0x3FFFu) | 1280u;
+            }
+            if (!clear_rect_) {
+              clear_rect_ = memory_->SystemHeapAlloc(32, 32, rex::memory::kSystemHeapPhysical);
+            }
+            if (clear_rect_) {
+              const float rect[6] = {0.0f, 0.0f, 1280.0f, 0.0f, 0.0f, 720.0f};
+              std::memcpy(memory_->TranslateVirtual<uint8_t*>(clear_rect_), rect, sizeof(rect));
+              const uint32_t phys = memory_->GetPhysicalAddress(clear_rect_);
+              reg.fetch_vertices[0] = (phys & ~uint32_t(0x3)) | uint32_t(xenos::FetchConstantType::kVertex);
+              reg.fetch_vertices[1] = (6u << 2) | uint32_t(xenos::Endian::kNone);
+            }
+          }
+          destinos_->Copiar(reg);
           break;
         }
         Draw();
@@ -1361,7 +1392,26 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
     rex::x360::PeticionDibujo request;
     request.registros = registers_.data();
     AliasScope alias(*this);
-    if (msaa && REXCVAR_GET(wolf_msaa_cuarto_de_resolucion)) {
+    bool widened_tile = false;
+    if (REXCVAR_GET(wolf_single_tile) && bin_select_ == 1 &&
+        (Register(rex::graphics::XE_GPU_REG_RB_SURFACE_INFO) & 0x3FFF) == 640) {
+      namespace g = rex::graphics;
+      alias.Save(g::XE_GPU_REG_RB_SURFACE_INFO);
+      alias.Save(g::XE_GPU_REG_PA_SC_WINDOW_SCISSOR_BR);
+      alias.Save(g::XE_GPU_REG_PA_SC_SCREEN_SCISSOR_BR);
+      registers_[g::XE_GPU_REG_RB_SURFACE_INFO] =
+          (registers_[g::XE_GPU_REG_RB_SURFACE_INFO] & ~0x3FFFu) | 1280u;
+      if ((registers_[g::XE_GPU_REG_PA_SC_WINDOW_SCISSOR_BR] & 0x3FFF) == 640) {
+        registers_[g::XE_GPU_REG_PA_SC_WINDOW_SCISSOR_BR] =
+            (registers_[g::XE_GPU_REG_PA_SC_WINDOW_SCISSOR_BR] & ~0x3FFFu) | 1280u;
+      }
+      if ((registers_[g::XE_GPU_REG_PA_SC_SCREEN_SCISSOR_BR] & 0x3FFF) == 640) {
+        registers_[g::XE_GPU_REG_PA_SC_SCREEN_SCISSOR_BR] =
+            (registers_[g::XE_GPU_REG_PA_SC_SCREEN_SCISSOR_BR] & ~0x3FFFu) | 1280u;
+      }
+      ++generacion_encuadre_;
+      widened_tile = true;
+    } else if (msaa && REXCVAR_GET(wolf_msaa_cuarto_de_resolucion)) {
       // Direct3D's trick for quarter-rate passes (Dead Space 2's light stencil masks): the 1280x720 depth buffer
       // drawn as a 640x360 4x-multisampled surface over the same EDRAM, each pixel's four samples landing on 2x2
       // pixels. The renderer has no multisampling and keys targets by pitch, so the draw goes to the 1x surface
@@ -1439,6 +1489,7 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
       ++generacion_constantes_ps_;
     }
     if (draw_tracing_) DrawTraceLine(drawn);
+    if (widened_tile) ++generacion_encuadre_;
     if (msaa) {
       if (REXCVAR_GET(wolf_msaa_cuarto_de_resolucion)) ++generacion_encuadre_;  // back to the mirror's for the next draw
       ++msaa_draws_;
@@ -1586,13 +1637,16 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
     AliasScope alias(*this);
     const uint32_t* r = msaa ? alias.Apply(msaa) : registers_.data();
     rex::x360::RegistrosCopia base = rex::x360::LeerRegistrosCopia(r);
+    if (REXCVAR_GET(wolf_single_tile) && bin_select_ == 1 && (base.rb_surface_info & 0x3FFF) == 640) {
+      base.rb_surface_info = (base.rb_surface_info & ~0x3FFFu) | 1280u;
+    }
     // The whole surface: the renderer takes a copy's rectangle from three vertices in fetch constant 0 (where
     // Direct3D puts a resolve's), clipped by the window scissor. Ours, in a small guest buffer made once.
     if (!clear_rect_) {
       clear_rect_ = memory_->SystemHeapAlloc(32, 32, rex::memory::kSystemHeapPhysical);
     }
     if (!clear_rect_) return;
-    const float w = float(r[g::XE_GPU_REG_RB_SURFACE_INFO] & 0x3FFF), h = 8192.0f;
+    const float w = float(base.rb_surface_info & 0x3FFF), h = 8192.0f;
     const float rect[6] = {0.0f, 0.0f, w, 0.0f, 0.0f, h};  // host order, read with Endian::kNone
     std::memcpy(memory_->TranslateVirtual<uint8_t*>(clear_rect_), rect, sizeof(rect));
     const uint32_t physical = memory_->GetPhysicalAddress(clear_rect_);

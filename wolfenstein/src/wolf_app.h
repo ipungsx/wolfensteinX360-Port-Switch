@@ -87,7 +87,7 @@ class WolfApp : public rex::ReXApp {
     DefaultFlag("nfsmw_dk_subida_mb", "16");
     DefaultFlag("nfsmw_nativo_texturas_mb_max", "224");
     DefaultFlag("nfsmw_dk_escala_resolucion", "75");
-    DefaultFlag("wolf_oclusion_real", "true");
+    DefaultFlag("wolf_oclusion_real", "false");
 #if !WOLF_DEKO3D
     DefaultFlag("gpu_plugin", "xenos");
 #endif
