@@ -33,8 +33,8 @@
 #include <switch.h>
 #endif
 
-REXCVAR_DEFINE_BOOL(wolf_single_tile, true, "CCO",
-                    "Collapse 2-tile 640x720 predicated tiling into a single 1280x720 1x pass (cuts G-buffer draws in half)");
+REXCVAR_DEFINE_BOOL(wolf_single_tile, false, "CCO",
+                    "Disabled: Wolfenstein relies on standard 2-tile EDRAM layout");
 REXCVAR_DEFINE_INT32(wolf_fsr_modo, 1, "CCO",
                      "Output upscaler: 0=off, 1=CAS soft, 2=CAS sharp, 3=FSR 1 soft, 4=FSR 1 sharp (options menu)")
     .range(0, 4);
@@ -132,9 +132,6 @@ std::vector<Fila>& Filas() {
                  {"0", "1", "2", "3", "4"},
                  [] { return size_t(std::clamp(REXCVAR_GET(wolf_fsr_modo), 0, 4)); },
                  [](size_t i) { REXCVAR_SET(wolf_fsr_modo, int32_t(i)); }, false});
-    f.push_back({"SINGLE-TILE 1X", "wolf_single_tile", {"OFF", "ON"}, {"false", "true"},
-                 [] { return size_t(REXCVAR_GET(wolf_single_tile)); },
-                 [](size_t i) { REXCVAR_SET(wolf_single_tile, i == 1); }, false});
     f.push_back({"OCCLUSION CULLING", "wolf_oclusion_real", {"OFF", "ON"}, {"false", "true"},
                  [] { return size_t(REXCVAR_GET(wolf_oclusion_real)); },
                  [](size_t i) { REXCVAR_SET(wolf_oclusion_real, i == 1); }, false});
