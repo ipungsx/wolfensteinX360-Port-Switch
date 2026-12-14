@@ -224,7 +224,8 @@ struct Estado {
   std::array<uint64_t, 8> antes{};
   rex::system::AchievementManager* logros = nullptr;
   std::filesystem::path game_root;
-  std::atomic<uint64_t> toast_gen{0};
+  bool toast_activo = false;
+  std::chrono::steady_clock::time_point toast_fin{};
 };
 Estado& ElEstado() {
   static Estado e;
@@ -436,11 +437,15 @@ bool Filtro(size_t ranura, uint64_t botones) {
   const uint64_t nuevos = botones & ~e.antes[s];
   e.antes[s] = botones;
   if (!e.abierto) {
+    if (e.toast_activo && std::chrono::steady_clock::now() >= e.toast_fin) {
+      e.toast_activo = false;
+      rex::ui::FijarSuperposicion({});
+    }
     if ((botones & kCombinacion) != kCombinacion || !(nuevos & kCombinacion)) return false;
     e.abierto = true;
     e.vista_logros = false;
+    e.toast_activo = false;
     e.aviso.clear();
-    e.toast_gen.fetch_add(1, std::memory_order_relaxed);
     REXLOG_INFO("wolf: menu de opciones abierto");
     Pintar(e);
     return true;
@@ -602,28 +607,19 @@ void ConfigurarLogros(rex::system::AchievementManager* mgr, const std::filesyste
     REXLOG_INFO("wolf: ACHIEVEMENT UNLOCKED: {} ({}G) - {}", ev.achievement.label, ev.achievement.gamerscore,
                 ev.achievement.description);
     Estado& st = ElEstado();
-    const uint64_t gen = st.toast_gen.fetch_add(1, std::memory_order_relaxed) + 1;
-    {
-      std::lock_guard<std::mutex> cerrojo(st.candado);
-      if (st.abierto) return;
-      char gs[32];
-      std::snprintf(gs, sizeof(gs), "ACHIEVEMENT UNLOCKED!  (%uG)", ev.achievement.gamerscore);
-      std::vector<std::string> lineas;
-      lineas.push_back(std::string("\x02") + gs);
-      lineas.push_back(" " + TextoOverlay(ev.achievement.label, 50));
-      if (!ev.achievement.description.empty()) {
-        lineas.push_back("\x03 " + TextoOverlay(ev.achievement.description, 50));
-      }
-      rex::ui::FijarSuperposicion(std::move(lineas));
+    std::lock_guard<std::mutex> cerrojo(st.candado);
+    if (st.abierto) return;
+    char gs[32];
+    std::snprintf(gs, sizeof(gs), "ACHIEVEMENT UNLOCKED!  (%uG)", ev.achievement.gamerscore);
+    std::vector<std::string> lineas;
+    lineas.push_back(std::string("\x02") + gs);
+    lineas.push_back(" " + TextoOverlay(ev.achievement.label, 50));
+    if (!ev.achievement.description.empty()) {
+      lineas.push_back("\x03 " + TextoOverlay(ev.achievement.description, 50));
     }
-    std::thread([gen]() {
-      std::this_thread::sleep_for(std::chrono::seconds(4));
-      Estado& s = ElEstado();
-      std::lock_guard<std::mutex> cerrojo(s.candado);
-      if (!s.abierto && s.toast_gen.load(std::memory_order_relaxed) == gen) {
-        rex::ui::FijarSuperposicion({});
-      }
-    }).detach();
+    rex::ui::FijarSuperposicion(std::move(lineas));
+    st.toast_activo = true;
+    st.toast_fin = std::chrono::steady_clock::now() + std::chrono::seconds(4);
   });
 }
 
