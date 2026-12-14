@@ -744,8 +744,12 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
 
   void PacketType3(Reader& data, uint32_t packet, uint32_t count, int depth) {
     const uint32_t opcode = (packet >> 8) & 0x7F;
+#if WOLF_DEKO3D
     const uint64_t effective_select =
-        (REXCVAR_GET(wolf_single_tile) && bin_select_ == 1) ? (bin_select_ | 2ull) : bin_select_;
+        IsSingleTile0() ? (bin_select_ | ((bin_select_ & 0x7FFFFFFF7FFFFFFFull) << 1)) : bin_select_;
+#else
+    const uint64_t effective_select = bin_select_;
+#endif
     if ((packet & 0x1) && (!(effective_select & bin_mask_) || opcode == xenos::PM4_XE_SWAP)) {
 #if WOLF_DEKO3D
       ++frame_.predicated_skipped;
@@ -1051,15 +1055,9 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
           WriteRegister(rex::graphics::XE_GPU_REG_VGT_DMA_SIZE, data.Read());
         }
         if (!EnsureRenderer()) break;
-        const bool single_tile = REXCVAR_GET(wolf_single_tile);
-        if (single_tile && bin_select_ == 2) {
-          const uint32_t sinfo = Register(rex::graphics::XE_GPU_REG_RB_SURFACE_INFO);
-          const uint32_t sp = sinfo & 0x3FFF;
-          const uint32_t sm = (sinfo >> 16) & 0x3;
-          if (sp == 640 || (sm == 2 && sp == 320)) {
-            ++frame_.predicated_skipped;
-            break;  // Tile 1 already rendered & resolved in Tile 0 (single-tile 1x mode)
-          }
+        if (IsSingleTile1()) {
+          ++frame_.predicated_skipped;
+          break;  // Tile 1 already rendered & resolved in Tile 0 (single-tile 1x mode)
         }
         // A copy-mode draw is a resolve and/or a clear.
         if (rex::x360::EsCopia(registers_.data())) {
@@ -1080,21 +1078,29 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
                         (Register(g::XE_GPU_REG_RB_COPY_DEST_INFO) >> 7) & 0x3F);
           }
           rex::x360::RegistrosCopia reg = rex::x360::LeerRegistrosCopia(registers_.data());
-          if (single_tile && bin_select_ == 1 && (reg.rb_surface_info & 0x3FFF) == 640 &&
-              (reg.rb_copy_dest_pitch & 0x3FFF) == 1280 && (reg.pa_sc_window_offset & 0x7FFF) == 0) {
-            reg.rb_surface_info = (reg.rb_surface_info & ~0x3FFFu) | 1280u;
-            if ((reg.pa_sc_window_scissor_br & 0x3FFF) == 640) {
-              reg.pa_sc_window_scissor_br = (reg.pa_sc_window_scissor_br & ~0x3FFFu) | 1280u;
-            }
-            if (!clear_rect_) {
-              clear_rect_ = memory_->SystemHeapAlloc(32, 32, rex::memory::kSystemHeapPhysical);
-            }
-            if (clear_rect_) {
-              const float rect[6] = {0.0f, 0.0f, 1280.0f, 0.0f, 0.0f, 720.0f};
-              std::memcpy(memory_->TranslateVirtual<uint8_t*>(clear_rect_), rect, sizeof(rect));
-              const uint32_t phys = memory_->GetPhysicalAddress(clear_rect_);
-              reg.fetch_vertices[0] = (phys & ~uint32_t(0x3)) | uint32_t(xenos::FetchConstantType::kVertex);
-              reg.fetch_vertices[1] = (6u << 2) | uint32_t(xenos::Endian::kNone);
+          if (IsSingleTile0()) {
+            const uint32_t copy_cmd = (reg.rb_copy_control >> 20) & 3;
+            const uint32_t dest_pitch = reg.rb_copy_dest_pitch & 0x3FFF;
+            if (copy_cmd == 3 || dest_pitch == 1280) {
+              if (!single_tile_logged_) {
+                single_tile_logged_ = true;
+                REXLOG_INFO("[gpu] single-tile 1x active: bin_select={:016X} woff={:08X} scissor_br={:08X}",
+                            bin_select_, reg.pa_sc_window_offset, reg.pa_sc_window_scissor_br);
+              }
+              reg.rb_surface_info = (reg.rb_surface_info & ~0x3FFFu) | 1280u;
+              if ((reg.pa_sc_window_scissor_br & 0x3FFF) == 640) {
+                reg.pa_sc_window_scissor_br = (reg.pa_sc_window_scissor_br & ~0x3FFFu) | 1280u;
+              }
+              if (!clear_rect_) {
+                clear_rect_ = memory_->SystemHeapAlloc(32, 32, rex::memory::kSystemHeapPhysical);
+              }
+              if (clear_rect_) {
+                const float rect[6] = {0.0f, 0.0f, 1280.0f, 0.0f, 0.0f, 720.0f};
+                std::memcpy(memory_->TranslateVirtual<uint8_t*>(clear_rect_), rect, sizeof(rect));
+                const uint32_t phys = memory_->GetPhysicalAddress(clear_rect_);
+                reg.fetch_vertices[0] = (phys & ~uint32_t(0x3)) | uint32_t(xenos::FetchConstantType::kVertex);
+                reg.fetch_vertices[1] = (6u << 2) | uint32_t(xenos::Endian::kNone);
+              }
             }
           }
           destinos_->Copiar(reg);
@@ -1393,8 +1399,7 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
     request.registros = registers_.data();
     AliasScope alias(*this);
     bool widened_tile = false;
-    if (REXCVAR_GET(wolf_single_tile) && bin_select_ == 1 &&
-        (Register(rex::graphics::XE_GPU_REG_RB_SURFACE_INFO) & 0x3FFF) == 640) {
+    if (IsSingleTile0()) {
       namespace g = rex::graphics;
       alias.Save(g::XE_GPU_REG_RB_SURFACE_INFO);
       alias.Save(g::XE_GPU_REG_PA_SC_WINDOW_SCISSOR_BR);
@@ -1637,7 +1642,7 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
     AliasScope alias(*this);
     const uint32_t* r = msaa ? alias.Apply(msaa) : registers_.data();
     rex::x360::RegistrosCopia base = rex::x360::LeerRegistrosCopia(r);
-    if (REXCVAR_GET(wolf_single_tile) && bin_select_ == 1 && (base.rb_surface_info & 0x3FFF) == 640) {
+    if (IsSingleTile0() && (base.rb_surface_info & 0x3FFF) == 640) {
       base.rb_surface_info = (base.rb_surface_info & ~0x3FFFu) | 1280u;
     }
     // The whole surface: the renderer takes a copy's rectangle from three vertices in fetch constant 0 (where
@@ -2285,6 +2290,30 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
   std::vector<uint32_t> registers_;
   uint64_t bin_mask_ = ~uint64_t(0);
   uint64_t bin_select_ = ~uint64_t(0);
+#if WOLF_DEKO3D
+  bool single_tile_logged_ = false;
+  static int32_t WindowOffsetCoord(uint32_t raw) {
+    int32_t v = int32_t(raw & 0x7FFFu);
+    if (v & 0x4000) v |= ~0x7FFF;
+    return v;
+  }
+  bool IsSingleTile0() const {
+    if (!REXCVAR_GET(wolf_single_tile)) return false;
+    if (bin_select_ == ~uint64_t(0)) return false;
+    namespace g = rex::graphics;
+    if ((Register(g::XE_GPU_REG_RB_SURFACE_INFO) & 0x3FFF) != 640) return false;
+    const uint32_t woff = Register(g::XE_GPU_REG_PA_SC_WINDOW_OFFSET);
+    return WindowOffsetCoord(woff) == 0 && WindowOffsetCoord(woff >> 16) == 0;
+  }
+  bool IsSingleTile1() const {
+    if (!REXCVAR_GET(wolf_single_tile)) return false;
+    if (bin_select_ == ~uint64_t(0)) return false;
+    namespace g = rex::graphics;
+    if ((Register(g::XE_GPU_REG_RB_SURFACE_INFO) & 0x3FFF) != 640) return false;
+    const uint32_t woff = Register(g::XE_GPU_REG_PA_SC_WINDOW_OFFSET);
+    return WindowOffsetCoord(woff) == -640 && WindowOffsetCoord(woff >> 16) == 0;
+  }
+#endif
 
   std::atomic<uint32_t> callback_{0};
   std::atomic<uint32_t> callback_data_{0};

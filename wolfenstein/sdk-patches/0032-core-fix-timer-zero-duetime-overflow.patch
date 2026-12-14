@@ -1,0 +1,53 @@
+diff --git a/include/rex/chrono/chrono_steady_cast.h b/include/rex/chrono/chrono_steady_cast.h
+index 8401109..0df2128 100644
+--- a/include/rex/chrono/chrono_steady_cast.h
++++ b/include/rex/chrono/chrono_steady_cast.h
+@@ -66,6 +66,14 @@ struct clock_time_conversion<std::chrono::steady_clock, ::rex::chrono::WinSystem
+     std::atomic_thread_fence(std::memory_order_acq_rel);
+ 
+     auto delta = t - nt_now;
++    // Clamp delta to +/- 100 years (100ns units) so promotion to steady_clock nanoseconds
++    // never overflows int64_t (~292 year range, e.g. FILETIME(0) = year 1601 is -425 years).
++    constexpr auto kMaxDelta = rex::chrono::hundrednanoseconds(31536000000000000LL);
++    if (delta < -kMaxDelta) {
++      delta = -kMaxDelta;
++    } else if (delta > kMaxDelta) {
++      delta = kMaxDelta;
++    }
+     return steady_now + delta;
+   }
+ };
+diff --git a/src/system/xtimer.cpp b/src/system/xtimer.cpp
+index eabf0ae..2276a49 100644
+--- a/src/system/xtimer.cpp
++++ b/src/system/xtimer.cpp
+@@ -9,6 +9,8 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <limits>
++
+ #include <rex/chrono/chrono.h>
+ #include <rex/chrono/clock.h>
+ #include <rex/logging.h>
+@@ -48,13 +50,19 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms, uint32_t routine
+ 
+   period_ms = chrono::Clock::ScaleGuestDurationMillis(period_ms);
+   WinSystemClock::time_point due_tp;
+-  if (due_time < 0) {
++  if (due_time == 0 || due_time == std::numeric_limits<int64_t>::min()) {
++    due_tp = WinSystemClock::now();
++  } else if (due_time < 0) {
+     // Any timer implementation uses absolute times eventually, convert as early
+     // as possible for increased accuracy
+     auto after = rex::chrono::hundrednanoseconds(-due_time);
+     due_tp = std::chrono::clock_cast<WinSystemClock>(XSystemClock::now() + after);
+   } else {
+     due_tp = std::chrono::clock_cast<WinSystemClock>(XSystemClock::from_file_time(due_time));
++    const auto now = WinSystemClock::now();
++    if (due_tp < now) {
++      due_tp = now;
++    }
+   }
+ 
+   // Stash routine for callback.
