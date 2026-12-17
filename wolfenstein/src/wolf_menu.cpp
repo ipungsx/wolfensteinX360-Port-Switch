@@ -355,15 +355,12 @@ void EscribirAutoexecInterno(const std::filesystem::path& game_root, int32_t dis
   if (distancia == 0) {
     out << "set r_lodBias \"3\"\n";
     out << "set g_lodDistScale \"0.45\"\n";
-    out << "set r_zfar \"2560\"\n";
   } else if (distancia == 1) {
     out << "set r_lodBias \"2\"\n";
     out << "set g_lodDistScale \"0.6\"\n";
-    out << "set r_zfar \"4096\"\n";
   } else {
     out << "set r_lodBias \"1\"\n";
     out << "set g_lodDistScale \"0.8\"\n";
-    out << "set r_zfar \"8192\"\n";
   }
 }
 
