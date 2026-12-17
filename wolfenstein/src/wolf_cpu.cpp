@@ -3,6 +3,7 @@
 
 #include "wolfenstein_pch.h"
 
+#include <cmath>
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
@@ -53,10 +54,10 @@ void InformarSistema() {
 // The PCH declares the check hook of patch_local_regs.py; that pass is off in this port for now.
 extern "C" void wolf_regcheck_fail(const char*, const char*, int, const char*, const uint64_t*, const PPCContext*) {}
 
-// Guard idEntity::Present (sub_827AA910) at each indirect vtable dispatch (lr=0x827AA9D0/0x827AA9F0/0x827AAA04).
-// The entity's vtable can become invalid between function entry and loc_827AA9B4 during checkpoint/autosave
-// transitions (producing non-code targets like 0x82ECDB20 / 0x82ECECE4), so validate right before each call
-// and cleanly unwind to loc_827AAA28 if invalid.
+// Guard idEntity::Present (sub_827AA910): if an entity's physics origin/axis becomes NaN/Inf on a frame,
+// idCommonLocal::Error (vtable[53]) runs MapShutdown() which frees idPlayer (0x48D5A000) while idPlayer::Think
+// is still on the stack, and without X360 C++ exception unwinding execution continues on the freed object.
+// Sanitize any non-finite origin/axis back to the previous valid value and skip the fatal Error() call.
 extern "C" void __savegprlr_29(PPCContext& ctx, uint8_t* base);
 extern "C" void __restgprlr_29(PPCContext& ctx, uint8_t* base);
 extern "C" void sub_82226168(PPCContext& ctx, uint8_t* base);
@@ -83,6 +84,15 @@ extern "C" void sub_827AA910(PPCContext& ctx, uint8_t* base) {
   ctx.r31.u64 = ctx.r3.u64;
   ctx.cr6.compare<uint32_t>(ctx.r11.u32, 0, ctx.xer);
   if (ctx.cr6.eq) goto loc_827AAA28;
+
+  // Save previous render origin before overwriting, in case the new physics origin is NaN/Inf.
+  float prev_origin[3];
+  for (int i = 0; i < 3; ++i) {
+    PPCRegister p{};
+    p.u32 = REX_LOAD_U32(ctx.r31.u32 + 884 + i * 4);
+    prev_origin[i] = std::isfinite(p.f32) ? p.f32 : 0.0f;
+  }
+
   ctx.r9.s64 = 3;
   ctx.r29.s64 = ctx.r3.s64 + 896;
   ctx.r11.s64 = ctx.r3.s64 + 444;
@@ -108,6 +118,29 @@ loc_827AA940:
   ctx.r10.u32 = ea;
   --ctx.ctr.u64;
   if (ctx.ctr.u32 != 0) goto loc_827AA940;
+
+  // Sanitize 3x3 axis if any element is NaN/Inf.
+  {
+    bool bad_axis = false;
+    for (int i = 0; i < 9; ++i) {
+      PPCRegister a{};
+      a.u32 = REX_LOAD_U32(ctx.r29.u32 + i * 4);
+      if (!std::isfinite(a.f32)) {
+        bad_axis = true;
+        break;
+      }
+    }
+    if (bad_axis) {
+      static constexpr float kIdent[9] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+      for (int i = 0; i < 9; ++i) {
+        PPCRegister a{};
+        a.f32 = kIdent[i];
+        REX_STORE_U32(ctx.r29.u32 + i * 4, a.u32);
+        REX_STORE_U32(ctx.r31.u32 + 448 + i * 4, a.u32);
+      }
+    }
+  }
+
   ctx.r3.u64 = ctx.r29.u64;
   ctx.lr = 0x827AA964;
   sub_82226168(ctx, base);
@@ -130,17 +163,21 @@ loc_827AA940:
   sub_82704060(ctx, base);
   ctx.r11.u64 = ctx.r3.u32 & 0xFF;
   ctx.cr0.compare<int32_t>(ctx.r11.s32, 0, ctx.xer);
-  if (!ctx.cr0.eq) goto loc_827AA9B4;
-  ctx.r11.s64 = -2100822016;
-  ctx.r5.u64 = REX_LOAD_U32(ctx.r31.u32 + 80);
-  ctx.r10.s64 = -2112946176;
-  ctx.r4.s64 = ctx.r10.s64 + 30856;
-  ctx.r3.u64 = REX_LOAD_U32(ctx.r11.u32 + 16844);
-  ctx.r11.u64 = REX_LOAD_U32(ctx.r3.u32 + 0);
-  ctx.r11.u64 = REX_LOAD_U32(ctx.r11.u32 + 212);
-  ctx.ctr.u64 = ctx.r11.u64;
-  ctx.lr = 0x827AA9B4;
-  REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
+  if (ctx.cr0.eq) {
+    // Non-finite origin detected: restore previous valid origin instead of calling idCommon::Error()
+    // which would call MapShutdown() and free this entity while its Think() is still running.
+    static uint32_t logged = 0;
+    if (++logged <= 8) {
+      REXLOG_WARN("[cpu] sub_827AA910: sanitized non-finite origin on entity {:08X} -> ({:.2f}, {:.2f}, {:.2f})",
+                  ctx.r31.u32, prev_origin[0], prev_origin[1], prev_origin[2]);
+    }
+    for (int i = 0; i < 3; ++i) {
+      PPCRegister p{};
+      p.f32 = prev_origin[i];
+      REX_STORE_U32(ctx.r31.u32 + 484 + i * 4, p.u32);
+      REX_STORE_U32(ctx.r31.u32 + 884 + i * 4, p.u32);
+    }
+  }
 loc_827AA9B4:
   {
     const uint32_t vt = REX_LOAD_U32(ctx.r31.u32 + 0);
