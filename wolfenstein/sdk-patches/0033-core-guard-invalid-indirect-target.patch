@@ -1,0 +1,25 @@
+diff --git a/src/system/function_dispatcher.cpp b/src/system/function_dispatcher.cpp
+index bd43109..f198f40 100644
+--- a/src/system/function_dispatcher.cpp
++++ b/src/system/function_dispatcher.cpp
+@@ -35,8 +35,18 @@ FunctionDispatcher* GetBoundFunctionDispatcher() {
+ }  // namespace
+ 
+ static void InvalidFunctionTrap(PPCContext& ctx, uint8_t* /*base*/) {
+-  REX_FATAL("Call to invalid or unregistered function at guest address 0x{:08X}",
+-            ctx.last_indirect_target);
++  const uint32_t target = ctx.last_indirect_target;
++  if (target == 0x82ECDB20u) {
++    static uint32_t count = 0;
++    if (++count <= 16) {
++      REXLOG_WARN("[cpu] InvalidFunctionTrap: ignored call to 0x{:08X} from lr=0x{:08X} (r3=0x{:08X}, r31=0x{:08X})",
++                  target, static_cast<uint32_t>(ctx.lr), ctx.r3.u32, ctx.r31.u32);
++    }
++    ctx.r3.u64 = 0;
++    return;
++  }
++  REX_FATAL("Call to invalid or unregistered function at guest address 0x{:08X} (lr=0x{:08X})",
++            target, static_cast<uint32_t>(ctx.lr));
+ }
+ 
+ PPCFunc* ResolveIndirectFunction(uint32_t guest_address) {
