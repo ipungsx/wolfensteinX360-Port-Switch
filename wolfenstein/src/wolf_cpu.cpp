@@ -164,8 +164,8 @@ loc_827AA940:
   ctx.r11.u64 = ctx.r3.u32 & 0xFF;
   ctx.cr0.compare<int32_t>(ctx.r11.s32, 0, ctx.xer);
   if (ctx.cr0.eq) {
-    // Non-finite origin detected: restore previous valid origin instead of calling idCommon::Error()
-    // which would call MapShutdown() and free this entity while its Think() is still running.
+    // Non-finite origin detected: restore previous valid origin on both entity and physics object
+    // instead of calling idCommon::Error() (which calls MapShutdown() and frees idPlayer mid-Think).
     static uint32_t logged = 0;
     if (++logged <= 8) {
       REXLOG_WARN("[cpu] sub_827AA910: sanitized non-finite origin on entity {:08X} -> ({:.2f}, {:.2f}, {:.2f})",
@@ -177,6 +177,44 @@ loc_827AA940:
       REX_STORE_U32(ctx.r31.u32 + 484 + i * 4, p.u32);
       REX_STORE_U32(ctx.r31.u32 + 884 + i * 4, p.u32);
     }
+    // Reset idEntity::physics (offset 756) origin via vtable+140 (SetOrigin(&origin, -1))
+    // and clear any NaN/Inf in velocity/localOrigin/pushVelocity right after GetOrigin(0) (vtable+152).
+    const uint32_t phys = REX_LOAD_U32(ctx.r31.u32 + 756);
+    if (phys != 0 && phys >= 0x40000000u && phys < 0x60000000u) {
+      const uint32_t pvt = REX_LOAD_U32(phys);
+      if (WolfIsValidImageAddr(pvt)) {
+        const uint32_t fn_set_origin = REX_LOAD_U32(pvt + 140);
+        if (WolfIsValidCodeAddr(fn_set_origin)) {
+          ctx.r3.u64 = phys;
+          ctx.r4.u64 = ctx.r31.u32 + 884;
+          ctx.r5.s64 = -1;
+          ctx.ctr.u64 = fn_set_origin;
+          ctx.lr = 0x827AA9B4;
+          REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
+        }
+        const uint32_t fn_get_origin = REX_LOAD_U32(pvt + 152);
+        if (WolfIsValidCodeAddr(fn_get_origin)) {
+          ctx.r3.u64 = phys;
+          ctx.r4.s64 = 0;
+          ctx.ctr.u64 = fn_get_origin;
+          ctx.lr = 0x827AA9B4;
+          REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
+          const uint32_t orig_ptr = ctx.r3.u32;
+          if (orig_ptr >= 0x40000000u && orig_ptr < 0x60000000u) {
+            for (int off = 12; off < 48; off += 4) {
+              PPCRegister v{};
+              v.u32 = REX_LOAD_U32(orig_ptr + off);
+              if (!std::isfinite(v.f32)) {
+                REX_STORE_U32(orig_ptr + off, 0u);
+              }
+            }
+          }
+        }
+      }
+    }
+    // Restore r30 (&renderEntity.origin) and r29 (&renderEntity.axis) in case indirect calls clobbered volatile regs.
+    ctx.r30.s64 = ctx.r31.s64 + 884;
+    ctx.r29.s64 = ctx.r31.s64 + 896;
   }
 loc_827AA9B4:
   {
