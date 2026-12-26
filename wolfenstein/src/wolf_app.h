@@ -84,14 +84,9 @@ class WolfApp : public rex::ReXApp {
     DefaultFlag("nfsmw_dk_compresion_profundidad", "false");
     DefaultFlag("nfsmw_nativo_leer_resueltas_texels", "0");
     DefaultFlag("nfsmw_dk_geometria_mb", "96");
-    DefaultFlag("nfsmw_dk_geometria_confianza", "4");
-    DefaultFlag("nfsmw_dk_envio_parcial", "128");
-    DefaultFlag("nfsmw_nativo_huellas_muestreo", "16");
-    DefaultFlag("nfsmw_nativo_huellas_kb_fotograma", "1024");
     DefaultFlag("nfsmw_dk_subida_mb", "16");
     DefaultFlag("nfsmw_nativo_texturas_mb_max", "224");
     DefaultFlag("nfsmw_dk_escala_resolucion", "75");
-    DefaultFlag("nfsmw_dk_alto_escena", "720");
     DefaultFlag("wolf_oclusion_real", "false");
 #if !WOLF_DEKO3D
     DefaultFlag("gpu_plugin", "xenos");

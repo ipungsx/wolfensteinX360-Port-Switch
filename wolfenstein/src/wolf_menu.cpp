@@ -60,6 +60,7 @@ REXCVAR_DEFINE_INT32(wolf_gamma, 100, "CCO", "Gamma in the output pass in hundre
     .range(80, 120);
 
 REXCVAR_DECLARE(int32_t, wolf_gpu_portatil_mhz);         // wolf_app.h
+REXCVAR_DECLARE(bool, wolf_native_single_tile);          // wolf_cpu.cpp
 REXCVAR_DECLARE(bool, wolf_oclusion_real);               // wolf_gpu.cpp
 REXCVAR_DECLARE(int32_t, nfsmw_dk_escala_resolucion);    // sdk/src/x360/deko/destinos.cpp
 REXCVAR_DECLARE(int32_t, nfsmw_nativo_anisotropico);     // sdk/src/x360/deko/texturas.cpp
@@ -135,6 +136,9 @@ std::vector<Fila>& Filas() {
     f.push_back({"OCCLUSION CULLING", "wolf_oclusion_real", {"OFF", "ON"}, {"false", "true"},
                  [] { return size_t(REXCVAR_GET(wolf_oclusion_real)); },
                  [](size_t i) { REXCVAR_SET(wolf_oclusion_real, i == 1); }, false});
+    f.push_back({"SINGLE-TILE MODE", "wolf_native_single_tile", {"OFF", "ON"}, {"false", "true"},
+                 [] { return size_t(REXCVAR_GET(wolf_native_single_tile)); },
+                 [](size_t i) { REXCVAR_SET(wolf_native_single_tile, i == 1); }, true});
     // The handheld GPU clock through Horizon's own profiles (not an overclock). Docked is always 768 MHz.
     f.push_back({"GPU (HANDHELD)", "wolf_gpu_portatil_mhz", {"307 MHZ (STOCK)", "384 MHZ", "460 MHZ"},
                  {"0", "384", "460"},
@@ -335,12 +339,12 @@ void PintarLogros(const Estado& e) {
   rex::ui::FijarSuperposicion(std::move(lineas));
 }
 
-void EscribirAutoexecInterno(const std::filesystem::path& game_root, int32_t distancia, int32_t sombras,
+void EscribirAutoexecInterno(const std::filesystem::path& game_root, int32_t distancia,
                              int32_t luces, int32_t particulas) {
   if (game_root.empty()) return;
   const auto cfg = game_root / "base360" / "autoexec.cfg";
   std::error_code ec;
-  if (distancia >= 3 && sombras > 0 && luces >= 2 && particulas >= 2) {
+  if (distancia >= 3 && luces >= 2 && particulas >= 2) {
     if (std::filesystem::exists(cfg, ec)) {
       std::ifstream in(cfg);
       std::string first;
@@ -362,9 +366,6 @@ void EscribirAutoexecInterno(const std::filesystem::path& game_root, int32_t dis
   } else if (distancia == 2) {
     out << "set r_lodBias \"1\"\n";
     out << "set g_lodDistScale \"0.8\"\n";
-  }
-  if (sombras == 0) {
-    out << "set r_shadows \"0\"\n";
   }
   if (luces <= 1) {
     out << "set g_muzzleFlash \"0\"\n";
@@ -427,7 +428,6 @@ bool Guardar(const Estado& e) {
   if (!f) return false;
   bool ok = std::fprintf(f, "# wolfenstein-nx: the options menu's choices (ZL + ZR + Minus). Read at start, over wolf.toml.\n") > 0;
   int32_t distancia_guardada = REXCVAR_GET(wolf_distancia_vision);
-  int32_t sombras_guardada = REXCVAR_GET(wolf_calidad_sombras);
   int32_t luces_guardada = REXCVAR_GET(wolf_luces_dinamicas);
   int32_t particulas_guardada = REXCVAR_GET(wolf_particulas);
   for (const Fila& fila : Filas()) {
@@ -436,15 +436,13 @@ bool Guardar(const Estado& e) {
     const std::string cvar(fila.cvar);
     if (cvar == "wolf_distancia_vision") {
       distancia_guardada = int32_t(v);
-    } else if (cvar == "wolf_calidad_sombras") {
-      sombras_guardada = int32_t(v);
     } else if (cvar == "wolf_luces_dinamicas") {
       luces_guardada = int32_t(v);
     } else if (cvar == "wolf_particulas") {
       particulas_guardada = int32_t(v);
     }
   }
-  EscribirAutoexecInterno(e.game_root, distancia_guardada, sombras_guardada, luces_guardada, particulas_guardada);
+  EscribirAutoexecInterno(e.game_root, distancia_guardada, luces_guardada, particulas_guardada);
   return std::fclose(f) == 0 && ok;
 }
 
@@ -585,7 +583,7 @@ void EscribirAutoexec(const std::filesystem::path& game_root) {
     std::lock_guard<std::mutex> cerrojo(e.candado);
     e.game_root = game_root;
   }
-  EscribirAutoexecInterno(game_root, REXCVAR_GET(wolf_distancia_vision), REXCVAR_GET(wolf_calidad_sombras),
+  EscribirAutoexecInterno(game_root, REXCVAR_GET(wolf_distancia_vision),
                           REXCVAR_GET(wolf_luces_dinamicas), REXCVAR_GET(wolf_particulas));
 }
 
