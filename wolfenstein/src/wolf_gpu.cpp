@@ -294,8 +294,8 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
     }
 #if WOLF_DEKO3D
     const int32_t sombras = REXCVAR_GET(wolf_calidad_sombras);
-    REXCVAR_SET(nfsmw_sombras_sin_vegetacion, sombras == 0);
-    REXCVAR_SET(nfsmw_nativo_ps_solo_alfa, sombras == 0);
+    REXCVAR_SET(nfsmw_sombras_sin_vegetacion, false);
+    REXCVAR_SET(nfsmw_nativo_ps_solo_alfa, false);
     REXCVAR_SET(nfsmw_nativo_pcf_barato, sombras < 2);
     REXCVAR_SET(nfsmw_dk_sombras_sesgo_pitch, 960);
     // Telemetry (automatic captures, frame dumps, per-draw traces of light frames, CPU stack sampling) only with
@@ -1427,34 +1427,31 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
     request.generacion_constantes_ps = generacion_constantes_ps_;
     request.generacion_fetch = generacion_fetch_;
     request.generacion_encuadre = generacion_encuadre_;
-    // The options menu (wolf_menu.cpp): volumetric light shafts, optional bloom passes, and film grain.
+    // The options menu (wolf_menu.cpp): volumetric light shafts, bloom blur, particles, dynamic lights, and film grain.
     const uint8_t opcion = ps_ ? ClaseOpcion(ps_) : 0;
     if (opcion == kOpcionLuzVolumetrica && !REXCVAR_GET(wolf_luz_volumetrica)) {
       ++skipped_by_mode_;
       return;
     }
-    if (!REXCVAR_GET(wolf_bloom)) {
-      const uint32_t pitch_draw = Register(rex::graphics::XE_GPU_REG_RB_SURFACE_INFO) & 0x3FFF;
-      const uint32_t modo_draw = Register(rex::graphics::XE_GPU_REG_RB_MODECONTROL) & 0x7;
-      const uint32_t dc_draw = Register(rex::graphics::XE_GPU_REG_RB_DEPTHCONTROL);
-      if ((pitch_draw == 320 || pitch_draw == 80 || pitch_draw == 96) && modo_draw == 4 && !(dc_draw & 0x3)) {
-        ++skipped_by_mode_;
-        return;
-      }
+    // Only skip ScaledBrightnessTex bloom blur passes; never skip 320x180/80x45 SceneLuminance downsamples
+    // which all 16 deferred 3D lighting shaders multiply their output by.
+    if (opcion == kOpcionBloom && !REXCVAR_GET(wolf_bloom)) {
+      ++skipped_by_mode_;
+      return;
     }
     const int32_t luces_opt = REXCVAR_GET(wolf_luces_dinamicas);
     if (luces_opt < 2) {
       const uint32_t blend_d = Register(rex::graphics::XE_GPU_REG_RB_BLENDCONTROL0);
       const uint32_t mask_d = Register(rex::graphics::XE_GPU_REG_RB_COLOR_MASK);
       const uint32_t dc_d = Register(rex::graphics::XE_GPU_REG_RB_DEPTHCONTROL);
-      // Require z_enable (bit 1) and color write so 2D UI and deferred light-volume stencil masks are never skipped.
+      // Only skip small distant additive point lights; preserve main room/environment/title lights in 2-tile mode.
       const bool es_luz_aditiva = (dc_d & 0x2) && (mask_d & 0xF) && blend_d == 0x01010101;
       if (es_luz_aditiva) {
         const uint32_t tl = Register(rex::graphics::XE_GPU_REG_PA_SC_WINDOW_SCISSOR_TL);
         const uint32_t br = Register(rex::graphics::XE_GPU_REG_PA_SC_WINDOW_SCISSOR_BR);
         const int32_t sw = int32_t(br & 0x3FFF) - int32_t(tl & 0x3FFF);
         const int32_t sh = int32_t((br >> 16) & 0x3FFF) - int32_t((tl >> 16) & 0x3FFF);
-        const uint64_t limit = luces_opt == 0 ? (1280ull * 720ull / 2ull) : (1280ull * 720ull / 6ull);
+        const uint64_t limit = luces_opt == 0 ? (1280ull * 720ull / 16ull) : (1280ull * 720ull / 32ull);
         if (sw > 0 && sh > 0 && uint64_t(sw) * uint64_t(sh) < limit) {
           ++skipped_by_mode_;
           return;
@@ -1462,13 +1459,9 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
       }
     }
     const int32_t part_opt = REXCVAR_GET(wolf_particulas);
-    if (part_opt < 2) {
+    if (part_opt < 2 && opcion == kOpcionParticula) {
       const uint32_t blend_p = Register(rex::graphics::XE_GPU_REG_RB_BLENDCONTROL0);
-      const uint32_t mask_p = Register(rex::graphics::XE_GPU_REG_RB_COLOR_MASK);
-      const uint32_t dc_p = Register(rex::graphics::XE_GPU_REG_RB_DEPTHCONTROL);
-      // Require z_enable (bit 1) so 2D UI text and panels are never skipped.
-      if ((dc_p & 0x2) && (mask_p & 0xF) &&
-          (blend_p == 0x00010106 || (part_opt == 0 && (blend_p == 0x00010706 || blend_p == 0x07060706)))) {
+      if (part_opt == 0 || blend_p == 0x00010106) {
         ++skipped_by_mode_;
         return;
       }
@@ -1480,8 +1473,19 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
       std::fill_n(&registers_[kRegGrano], 4, 0u);
       request.generacion_constantes_ps = ++generacion_constantes_ps_;
     }
+    std::array<uint32_t, 4> bloom_scale{};
+    const bool sin_bloom_comp = opcion == kOpcionCompuestoBloom && !REXCVAR_GET(wolf_bloom);
+    if (sin_bloom_comp) {
+      std::memcpy(bloom_scale.data(), &registers_[kRegBloomScale], sizeof(bloom_scale));
+      std::fill_n(&registers_[kRegBloomScale], 4, 0u);
+      request.generacion_constantes_ps = ++generacion_constantes_ps_;
+    }
     ++enviados_;
     const bool drawn = destinos_->Dibujar(request);
+    if (sin_bloom_comp) {
+      std::memcpy(&registers_[kRegBloomScale], bloom_scale.data(), sizeof(bloom_scale));
+      ++generacion_constantes_ps_;
+    }
     if (sin_grano) {
       std::memcpy(&registers_[kRegGrano], grano.data(), sizeof(grano));
       ++generacion_constantes_ps_;
@@ -1917,7 +1921,9 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
   // One line per draw of a traced light frame: what it draws with and what became of it.
   // Which options-menu setting a pixel shader belongs to, by the constant and sampler names in its container:
   // the composite pass (FilmGrain, PS constant c1 = 0x4404) and the volumetric light's slices and box.
-  static constexpr uint8_t kOpcionGrano = 1, kOpcionLuzVolumetrica = 2;
+  static constexpr uint8_t kOpcionGrano = 1, kOpcionLuzVolumetrica = 2, kOpcionBloom = 3, kOpcionParticula = 4,
+                           kOpcionCompuestoBloom = 5;
+  static constexpr uint32_t kRegBloomScale = 0x4400;
   static constexpr uint32_t kRegGrano = 0x4404;
   std::unordered_map<const void*, uint8_t> clase_opcion_;
   uint8_t ClaseOpcion(const rex::x360::EntradaShader* ps) {
@@ -1931,6 +1937,12 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
       } else if (texto.find("sSliceMapSampler") != std::string_view::npos ||
                  texto.find("sVLDepthMapSampler") != std::string_view::npos) {
         clase = kOpcionLuzVolumetrica;
+      } else if (texto.find("ScaledBrightnessTex") != std::string_view::npos) {
+        clase = kOpcionBloom;
+      } else if (texto.find("$vSkyColorScale") != std::string_view::npos) {
+        clase = kOpcionCompuestoBloom;
+      } else if (texto.find("$ParticleColorFadeMap") != std::string_view::npos) {
+        clase = kOpcionParticula;
       }
     }
     clase_opcion_.emplace(ps, clase);

@@ -110,8 +110,8 @@ size_t Cercano(const std::vector<double>& opciones, double v) {
 
 void AplicarCalidadSombras(int32_t v) {
   REXCVAR_SET(wolf_calidad_sombras, v);
-  REXCVAR_SET(nfsmw_sombras_sin_vegetacion, v == 0);
-  REXCVAR_SET(nfsmw_nativo_ps_solo_alfa, v == 0);
+  REXCVAR_SET(nfsmw_sombras_sin_vegetacion, false);
+  REXCVAR_SET(nfsmw_nativo_ps_solo_alfa, false);
   REXCVAR_SET(nfsmw_nativo_pcf_barato, v < 2);
 }
 
@@ -335,12 +335,11 @@ void PintarLogros(const Estado& e) {
   rex::ui::FijarSuperposicion(std::move(lineas));
 }
 
-void EscribirAutoexecInterno(const std::filesystem::path& game_root, int32_t distancia,
-                             int32_t luces, int32_t particulas) {
+void EscribirAutoexecInterno(const std::filesystem::path& game_root, int32_t distancia) {
   if (game_root.empty()) return;
   const auto cfg = game_root / "base360" / "autoexec.cfg";
   std::error_code ec;
-  if (distancia >= 3 && luces >= 2 && particulas >= 2) {
+  if (distancia >= 3) {
     if (std::filesystem::exists(cfg, ec)) {
       std::ifstream in(cfg);
       std::string first;
@@ -352,23 +351,16 @@ void EscribirAutoexecInterno(const std::filesystem::path& game_root, int32_t dis
   }
   std::ofstream out(cfg, std::ios::binary | std::ios::trunc);
   if (!out) return;
-  out << "// wolfenstein-nx auto-generated engine settings\n";
+  out << "// wolfenstein-nx auto-generated view distance / LOD settings\n";
   if (distancia == 0) {
     out << "set r_lodBias \"3\"\n";
     out << "set g_lodDistScale \"0.45\"\n";
   } else if (distancia == 1) {
     out << "set r_lodBias \"2\"\n";
     out << "set g_lodDistScale \"0.6\"\n";
-  } else if (distancia == 2) {
+  } else {
     out << "set r_lodBias \"1\"\n";
     out << "set g_lodDistScale \"0.8\"\n";
-  }
-  if (luces <= 1) {
-    out << "set g_muzzleFlash \"0\"\n";
-    out << "set g_projectileLights \"0\"\n";
-  }
-  if (particulas <= 1) {
-    out << "set g_decals \"0\"\n";
   }
 }
 
@@ -423,22 +415,16 @@ bool Guardar(const Estado& e) {
   FILE* f = std::fopen(Fichero().string().c_str(), "w");
   if (!f) return false;
   bool ok = std::fprintf(f, "# wolfenstein-nx: the options menu's choices (ZL + ZR + Minus). Read at start, over wolf.toml.\n") > 0;
+  ok = std::fprintf(f, "# schema: 2\n") > 0 && ok;
   int32_t distancia_guardada = REXCVAR_GET(wolf_distancia_vision);
-  int32_t luces_guardada = REXCVAR_GET(wolf_luces_dinamicas);
-  int32_t particulas_guardada = REXCVAR_GET(wolf_particulas);
   for (const Fila& fila : Filas()) {
     const size_t v = std::min(fila.Indice(), fila.valores.size() - 1);
     ok = std::fprintf(f, "%s = %s\n", fila.cvar, fila.valores[v].c_str()) > 0 && ok;
-    const std::string cvar(fila.cvar);
-    if (cvar == "wolf_distancia_vision") {
+    if (std::string(fila.cvar) == "wolf_distancia_vision") {
       distancia_guardada = int32_t(v);
-    } else if (cvar == "wolf_luces_dinamicas") {
-      luces_guardada = int32_t(v);
-    } else if (cvar == "wolf_particulas") {
-      particulas_guardada = int32_t(v);
     }
   }
-  EscribirAutoexecInterno(e.game_root, distancia_guardada, luces_guardada, particulas_guardada);
+  EscribirAutoexecInterno(e.game_root, distancia_guardada);
   return std::fclose(f) == 0 && ok;
 }
 
@@ -560,15 +546,50 @@ void ExportarNamesToml(const std::filesystem::path& path, const std::vector<rex:
 
 void CargarOpciones() {
   std::error_code ec;
-  if (std::filesystem::exists(Fichero(), ec)) {
-    rex::cvar::LoadConfig(Fichero());
+  const auto path = Fichero();
+  if (std::filesystem::exists(path, ec)) {
+    bool has_schema_2 = false;
+    {
+      std::ifstream in(path);
+      std::string line;
+      while (std::getline(in, line)) {
+        if (line.rfind("# schema: 2", 0) == 0) {
+          has_schema_2 = true;
+          break;
+        }
+      }
+    }
+    rex::cvar::LoadConfig(path);
+    if (!has_schema_2) {
+      if (rex::cvar::GetFlagInfo("nfsmw_dk_escala_resolucion") &&
+          rex::cvar::GetFlagSource("nfsmw_dk_escala_resolucion") == rex::cvar::Source::kDefault) {
+        rex::cvar::SetFlagByName("nfsmw_dk_escala_resolucion", "75");
+      }
+      if (rex::cvar::GetFlagInfo("input_vibracion_fuerza") &&
+          rex::cvar::GetFlagSource("input_vibracion_fuerza") == rex::cvar::Source::kDefault) {
+        rex::cvar::SetFlagByName("input_vibracion_fuerza", "0.5");
+      }
+      REXCVAR_SET(wolf_oclusion_real, false);
+      REXCVAR_SET(wolf_bloom, true);
+      REXCVAR_SET(wolf_luces_dinamicas, 2);
+      REXCVAR_SET(wolf_calidad_sombras, 1);
+      REXCVAR_SET(wolf_particulas, 2);
+      REXCVAR_SET(wolf_luz_volumetrica, true);
+      REXCVAR_SET(wolf_grano_pelicula, true);
+      REXCVAR_SET(wolf_distancia_vision, 3);
+      REXCVAR_SET(nfsmw_nativo_z_temprana, true);
+      Guardar(ElEstado());
+      REXLOG_INFO("wolf: migrated legacy wolf_opciones.toml to schema 2 (safe 3D defaults)");
+    }
   }
   AplicarCalidadSombras(REXCVAR_GET(wolf_calidad_sombras));
-  REXLOG_INFO("wolf: opciones de {} (res {}%, FSR {}, GPU portatil {} MHz, distancia {}, sombras {}, bloom {}, "
-              "anisotropico {}, FXAA {}, grano {}, luz volumetrica {}, brillo {}, gamma {})",
-              Fichero().string(), REXCVAR_GET(nfsmw_dk_escala_resolucion), REXCVAR_GET(wolf_fsr_modo),
+  REXLOG_INFO("wolf: opciones de {} (res {}%, FSR {}, GPU portatil {} MHz, distancia {}, sombras {}, luces {}, "
+              "particulas {}, bloom {}, oclusion {}, anisotropico {}, FXAA {}, grano {}, luz volumetrica {}, "
+              "brillo {}, gamma {})",
+              path.string(), REXCVAR_GET(nfsmw_dk_escala_resolucion), REXCVAR_GET(wolf_fsr_modo),
               REXCVAR_GET(wolf_gpu_portatil_mhz), REXCVAR_GET(wolf_distancia_vision),
-              REXCVAR_GET(wolf_calidad_sombras), REXCVAR_GET(wolf_bloom), REXCVAR_GET(nfsmw_nativo_anisotropico),
+              REXCVAR_GET(wolf_calidad_sombras), REXCVAR_GET(wolf_luces_dinamicas), REXCVAR_GET(wolf_particulas),
+              REXCVAR_GET(wolf_bloom), REXCVAR_GET(wolf_oclusion_real), REXCVAR_GET(nfsmw_nativo_anisotropico),
               REXCVAR_GET(wolf_fxaa), REXCVAR_GET(wolf_grano_pelicula), REXCVAR_GET(wolf_luz_volumetrica),
               REXCVAR_GET(wolf_brillo), REXCVAR_GET(wolf_gamma));
 }
@@ -579,8 +600,7 @@ void EscribirAutoexec(const std::filesystem::path& game_root) {
     std::lock_guard<std::mutex> cerrojo(e.candado);
     e.game_root = game_root;
   }
-  EscribirAutoexecInterno(game_root, REXCVAR_GET(wolf_distancia_vision),
-                          REXCVAR_GET(wolf_luces_dinamicas), REXCVAR_GET(wolf_particulas));
+  EscribirAutoexecInterno(game_root, REXCVAR_GET(wolf_distancia_vision));
 }
 
 void Instalar() {
