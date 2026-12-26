@@ -1,9 +1,9 @@
 From: wolfenstein-nx
-Subject: [PATCH 34/34] deko3d: keep ZCULL/pass on stencil clears, add tight 1280x720 height, enable zero-copy color swaps
+Subject: [PATCH 34/34] deko3d: in-pass stencil clears with ZCULL sync, tight 1280x720 height, safe zero-copy swaps
 
-- Preserve active render pass, cached pipeline state, and Tegra X1 ZCULL on in-pass stencil-only rectangle clears.
+- Preserve active render pass and cached pipeline state on in-pass stencil-only rectangle clears while emitting a non-stalling ZCULL invalidation.
 - Add nfsmw_dk_alto_escena cvar so 1280-wide targets can allocate tight 1280x720 images instead of 1280x1280.
-- Match HwCompression flags on RGBA8 resolved color textures and enable zero-copy IntercambiarImagenes swaps for full color resolves.
+- Match HwCompression flags on RGBA8 resolved color textures and enable zero-copy IntercambiarImagenes swaps for cleared targets and RGBA16F G-buffers.
 - Flush ROP-to-texture cache on image swap and preserve depth+stencil via DMA copy on uncompressed Z24S8 restores.
 ---
 diff --git a/include/rex/x360/deko/render.h b/include/rex/x360/deko/render.h
@@ -90,7 +90,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
        if (sy1 > 0) {
          destino_render->alto_usado =
              std::max(destino_render->alto_usado, std::min(uint32_t(sy1), destino_render->alto));
-@@ -1463,43 +1478,62 @@
+@@ -1463,43 +1478,65 @@
          SombraMinimoResueltaEscrita(base_resuelta);
          ++frontales_ahorrados_;
        } else if (uint32_t(sx0) < destino_render->ancho && uint32_t(sy0) < destino_render->alto && ancho && alto) {
@@ -109,7 +109,10 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
 +                            resuelta->imagen.alto == destino_render->alto &&
 +                            resuelta->imagen.formato == destino_render->formato &&
 +                            resuelta->imagen.flags == destino_render->flags;
-+        if (sin_copia && entero && (borrar_color || REXCVAR_GET(nfsmw_nativo_intercambiar_sin_borrado))) {
++        if (sin_copia && entero &&
++            (borrar_color ||
++             (REXCVAR_GET(nfsmw_nativo_intercambiar_sin_borrado) &&
++              destino_render->formato == DkImageFormat_RGBA16_Float))) {
 +          if (frontal_.pendiente && (frontal_.destino == destino_render || frontal_.resuelta == resuelta)) {
 +            MaterializarFrontal();
 +          }
@@ -181,7 +184,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
      const uint64_t valor = uint64_t(reg.rb_color_clear) | (uint64_t(reg.rb_color_clear_lo) << 32);
      const auto it = borrado_previo_.find(destino_render->serie);
      if (it != borrado_previo_.end() && it->second.dibujos == dibujados_ && it->second.valor == valor) {
-@@ -1519,6 +1553,7 @@
+@@ -1519,6 +1556,7 @@
      borrar_color = false;
    }
    if (borrar_color) {
@@ -189,7 +192,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
      const uint64_t valor = uint64_t(reg.rb_color_clear) | (uint64_t(reg.rb_color_clear_lo) << 32);
      borrado_previo_[destino_render->serie] = {valor, dibujados_};
      for (uint32_t j = 0; j < 4; ++j) {
-@@ -1649,33 +1684,50 @@
+@@ -1649,33 +1687,49 @@
    if (x1 <= x0 || y1 <= y0) {
      return;
    }
@@ -223,6 +226,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
 +    const DkScissor tijera = {uint32_t(x0), uint32_t(y0), uint32_t(x1 - x0), uint32_t(y1 - y0)};
 +    dkCmdBufSetScissors(cmd, 0, &tijera, 1);
 +    dkCmdBufClearDepthStencil(cmd, false, z, 0xFF, estencil);
++    dkCmdBufBarrier(cmd, DkBarrier_None, DkInvalidateFlags_Zcull);
 +    g_.tijera = tijera;
 +    borrado_previo_.erase(destino.serie);
 +    MarcarGpu(categoria_pase_);
@@ -247,9 +251,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
 +    dkCmdBufSetScissors(cmd, 0, &tijera, 1);
 +    if (destino.profundidad) {
 +      dkCmdBufClearDepthStencil(cmd, !solo_estencil, z, 0xFF, estencil);
-+      if (!solo_estencil) {
-+        invalidar_zcull_ = true;
-+      }
++      invalidar_zcull_ = true;
 +    } else {
 +      dkCmdBufClearColorFloat(cmd, 0, DkColorMask_RGBA, color[0], color[1], color[2], color[3]);
 +    }
@@ -265,7 +267,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
    const uint64_t clave = (uint64_t(destino.profundidad) << 63) | (uint64_t(uint32_t(x0)) << 42) |
                           (uint64_t(uint32_t(y0)) << 28) | (uint64_t(uint32_t(x1)) << 14) | uint32_t(y1);
    if (borrados_rectangulo_vistos_.size() < 512 && borrados_rectangulo_vistos_.insert(clave).second) {
-@@ -1765,9 +1817,14 @@
+@@ -1765,9 +1819,14 @@
    std::swap(destino.imagen, resuelta.imagen);
    std::swap(destino.memoria, resuelta.memoria);
    std::swap(destino.serie, resuelta.serie);  // the descriptors go with their image
@@ -280,7 +282,7 @@ diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
    invalidar_zcull_ |= destino.profundidad;
    ++intercambios_;
  }
-@@ -1788,7 +1845,10 @@
+@@ -1788,7 +1847,10 @@
    }
    AsegurarTrabajo();
    EmitirCieloPendiente();

@@ -1437,29 +1437,37 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
       const uint32_t pitch_draw = Register(rex::graphics::XE_GPU_REG_RB_SURFACE_INFO) & 0x3FFF;
       const uint32_t modo_draw = Register(rex::graphics::XE_GPU_REG_RB_MODECONTROL) & 0x7;
       const uint32_t dc_draw = Register(rex::graphics::XE_GPU_REG_RB_DEPTHCONTROL);
-      if ((pitch_draw == 320 || pitch_draw == 96) && modo_draw == 4 && !(dc_draw & 0x3)) {
+      if ((pitch_draw == 320 || pitch_draw == 80 || pitch_draw == 96) && modo_draw == 4 && !(dc_draw & 0x3)) {
         ++skipped_by_mode_;
         return;
       }
     }
+    const int32_t sombras_opt = REXCVAR_GET(wolf_calidad_sombras);
     const int32_t luces_opt = REXCVAR_GET(wolf_luces_dinamicas);
-    if (luces_opt < 2) {
+    if (sombras_opt < 2 || luces_opt < 2) {
       const uint32_t blend_d = Register(rex::graphics::XE_GPU_REG_RB_BLENDCONTROL0);
       const uint32_t mask_d = Register(rex::graphics::XE_GPU_REG_RB_COLOR_MASK);
       const uint32_t dc_d = Register(rex::graphics::XE_GPU_REG_RB_DEPTHCONTROL);
-      const bool es_luz_o_estencil =
-          blend_d == 0x01010101 || (!(mask_d & 0xF) && (dc_d & 0x1));
-      if (es_luz_o_estencil) {
-        if (luces_opt == 0) {
-          ++skipped_by_mode_;
-          return;
-        }
-        // REDUCED: skip small distant dynamic lights (scissor area < 12.5% of 1280x720)
+      // Require z_enable (bit 1) so 2D UI stencil clip masks (e.g. Load Game scroll list) are never skipped.
+      const bool z_test = (dc_d & 0x2) != 0;
+      const bool es_volumen_sombra = z_test && !(mask_d & 0xF) && (dc_d & 0x1);
+      const bool es_luz_aditiva = z_test && (mask_d & 0xF) && blend_d == 0x01010101;
+      if (es_volumen_sombra && (sombras_opt == 0 || luces_opt == 0)) {
+        ++skipped_by_mode_;
+        return;
+      }
+      if (es_luz_aditiva && luces_opt == 0) {
+        ++skipped_by_mode_;
+        return;
+      }
+      if ((es_volumen_sombra && sombras_opt == 1) || ((es_volumen_sombra || es_luz_aditiva) && luces_opt == 1)) {
         const uint32_t tl = Register(rex::graphics::XE_GPU_REG_PA_SC_WINDOW_SCISSOR_TL);
         const uint32_t br = Register(rex::graphics::XE_GPU_REG_PA_SC_WINDOW_SCISSOR_BR);
         const int32_t sw = int32_t(br & 0x3FFF) - int32_t(tl & 0x3FFF);
         const int32_t sh = int32_t((br >> 16) & 0x3FFF) - int32_t((tl >> 16) & 0x3FFF);
-        if (sw > 0 && sh > 0 && uint64_t(sw) * uint64_t(sh) < (1280ull * 720ull / 8ull)) {
+        const uint64_t umbral =
+            (es_volumen_sombra && sombras_opt == 1) ? (1280ull * 720ull / 4ull) : (1280ull * 720ull / 5ull);
+        if (sw > 0 && sh > 0 && uint64_t(sw) * uint64_t(sh) < umbral) {
           ++skipped_by_mode_;
           return;
         }
@@ -1469,7 +1477,9 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
     if (part_opt < 2) {
       const uint32_t blend_p = Register(rex::graphics::XE_GPU_REG_RB_BLENDCONTROL0);
       const uint32_t mask_p = Register(rex::graphics::XE_GPU_REG_RB_COLOR_MASK);
-      if ((mask_p & 0xF) &&
+      const uint32_t dc_p = Register(rex::graphics::XE_GPU_REG_RB_DEPTHCONTROL);
+      // Require z_enable (bit 1) so 2D UI text and panels are never skipped.
+      if ((dc_p & 0x2) && (mask_p & 0xF) &&
           (blend_p == 0x00010106 || (part_opt == 0 && (blend_p == 0x00010706 || blend_p == 0x07060706)))) {
         ++skipped_by_mode_;
         return;

@@ -119,13 +119,13 @@ std::vector<Fila>& Filas() {
   static std::vector<Fila> filas = [] {
     std::vector<Fila> f;
     f.push_back({"RESOLUTION", "nfsmw_dk_escala_resolucion",
-                 {"432P (768x432)", "468P (832x468)", "504P (896x504)", "540P (960x540)", "612P (1088x612)",
-                  "720P (1280x720)"},
-                 {"60", "65", "70", "75", "85", "100"},
-                 [] { return Cercano({60, 65, 70, 75, 85, 100}, REXCVAR_GET(nfsmw_dk_escala_resolucion)); },
+                 {"360P (640x360)", "396P (704x396)", "432P (768x432)", "468P (832x468)", "504P (896x504)",
+                  "540P (960x540)", "612P (1088x612)", "720P (1280x720)"},
+                 {"50", "55", "60", "65", "70", "75", "85", "100"},
+                 [] { return Cercano({50, 55, 60, 65, 70, 75, 85, 100}, REXCVAR_GET(nfsmw_dk_escala_resolucion)); },
                  [](size_t i) {
                    rex::cvar::SetFlagByName("nfsmw_dk_escala_resolucion",
-                                            std::array{"60", "65", "70", "75", "85", "100"}[i]);
+                                            std::array{"50", "55", "60", "65", "70", "75", "85", "100"}[i]);
                  },
                  true});
     f.push_back({"UPSCALER", "wolf_fsr_modo", {"OFF", "CAS SOFT", "CAS SHARP", "FSR 1 SOFT", "FSR 1 SHARP"},
@@ -335,32 +335,36 @@ void PintarLogros(const Estado& e) {
   rex::ui::FijarSuperposicion(std::move(lineas));
 }
 
-void EscribirAutoexecInterno(const std::filesystem::path& game_root, int32_t distancia) {
+void EscribirAutoexecInterno(const std::filesystem::path& game_root, int32_t distancia, int32_t sombras,
+                             int32_t luces, int32_t particulas) {
   if (game_root.empty()) return;
   const auto cfg = game_root / "base360" / "autoexec.cfg";
-  std::error_code ec;
-  if (distancia >= 3) {
-    if (std::filesystem::exists(cfg, ec)) {
-      std::ifstream in(cfg);
-      std::string first;
-      if (std::getline(in, first) && first.rfind("// wolfenstein-nx", 0) == 0) {
-        std::filesystem::remove(cfg, ec);
-      }
-    }
-    return;
-  }
   std::ofstream out(cfg, std::ios::binary | std::ios::trunc);
   if (!out) return;
-  out << "// wolfenstein-nx auto-generated view distance / LOD settings\n";
+  out << "// wolfenstein-nx auto-generated engine settings\n";
+  // Lossless id Tech 4 culling optimizations (never touches r_zfar so skybox stays intact).
+  out << "set r_useShadowProjectedCull \"1\"\n";
+  out << "set r_useLightScissors \"1\"\n";
+  out << "set r_useOptimizedShadows \"1\"\n";
   if (distancia == 0) {
     out << "set r_lodBias \"3\"\n";
     out << "set g_lodDistScale \"0.45\"\n";
   } else if (distancia == 1) {
     out << "set r_lodBias \"2\"\n";
     out << "set g_lodDistScale \"0.6\"\n";
-  } else {
+  } else if (distancia == 2) {
     out << "set r_lodBias \"1\"\n";
     out << "set g_lodDistScale \"0.8\"\n";
+  }
+  if (sombras == 0) {
+    out << "set r_shadows \"0\"\n";
+  }
+  if (luces <= 1) {
+    out << "set g_muzzleFlash \"0\"\n";
+    out << "set g_projectileLights \"0\"\n";
+  }
+  if (particulas <= 1) {
+    out << "set g_decals \"0\"\n";
   }
 }
 
@@ -416,14 +420,24 @@ bool Guardar(const Estado& e) {
   if (!f) return false;
   bool ok = std::fprintf(f, "# wolfenstein-nx: the options menu's choices (ZL + ZR + Minus). Read at start, over wolf.toml.\n") > 0;
   int32_t distancia_guardada = REXCVAR_GET(wolf_distancia_vision);
+  int32_t sombras_guardada = REXCVAR_GET(wolf_calidad_sombras);
+  int32_t luces_guardada = REXCVAR_GET(wolf_luces_dinamicas);
+  int32_t particulas_guardada = REXCVAR_GET(wolf_particulas);
   for (const Fila& fila : Filas()) {
     const size_t v = std::min(fila.Indice(), fila.valores.size() - 1);
     ok = std::fprintf(f, "%s = %s\n", fila.cvar, fila.valores[v].c_str()) > 0 && ok;
-    if (std::string(fila.cvar) == "wolf_distancia_vision") {
+    const std::string cvar(fila.cvar);
+    if (cvar == "wolf_distancia_vision") {
       distancia_guardada = int32_t(v);
+    } else if (cvar == "wolf_calidad_sombras") {
+      sombras_guardada = int32_t(v);
+    } else if (cvar == "wolf_luces_dinamicas") {
+      luces_guardada = int32_t(v);
+    } else if (cvar == "wolf_particulas") {
+      particulas_guardada = int32_t(v);
     }
   }
-  EscribirAutoexecInterno(e.game_root, distancia_guardada);
+  EscribirAutoexecInterno(e.game_root, distancia_guardada, sombras_guardada, luces_guardada, particulas_guardada);
   return std::fclose(f) == 0 && ok;
 }
 
@@ -564,7 +578,8 @@ void EscribirAutoexec(const std::filesystem::path& game_root) {
     std::lock_guard<std::mutex> cerrojo(e.candado);
     e.game_root = game_root;
   }
-  EscribirAutoexecInterno(game_root, REXCVAR_GET(wolf_distancia_vision));
+  EscribirAutoexecInterno(game_root, REXCVAR_GET(wolf_distancia_vision), REXCVAR_GET(wolf_calidad_sombras),
+                          REXCVAR_GET(wolf_luces_dinamicas), REXCVAR_GET(wolf_particulas));
 }
 
 void Instalar() {
