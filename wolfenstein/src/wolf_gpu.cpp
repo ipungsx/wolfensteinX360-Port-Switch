@@ -1450,15 +1450,12 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
       // Require z_enable (bit 1) and color write so 2D UI and deferred light-volume stencil masks are never skipped.
       const bool es_luz_aditiva = (dc_d & 0x2) && (mask_d & 0xF) && blend_d == 0x01010101;
       if (es_luz_aditiva) {
-        if (luces_opt == 0) {
-          ++skipped_by_mode_;
-          return;
-        }
         const uint32_t tl = Register(rex::graphics::XE_GPU_REG_PA_SC_WINDOW_SCISSOR_TL);
         const uint32_t br = Register(rex::graphics::XE_GPU_REG_PA_SC_WINDOW_SCISSOR_BR);
         const int32_t sw = int32_t(br & 0x3FFF) - int32_t(tl & 0x3FFF);
         const int32_t sh = int32_t((br >> 16) & 0x3FFF) - int32_t((tl >> 16) & 0x3FFF);
-        if (sw > 0 && sh > 0 && uint64_t(sw) * uint64_t(sh) < (1280ull * 720ull / 6ull)) {
+        const uint64_t limit = luces_opt == 0 ? (1280ull * 720ull / 2ull) : (1280ull * 720ull / 6ull);
+        if (sw > 0 && sh > 0 && uint64_t(sw) * uint64_t(sh) < limit) {
           ++skipped_by_mode_;
           return;
         }
