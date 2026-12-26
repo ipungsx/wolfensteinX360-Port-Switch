@@ -34,12 +34,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag }}
         run: |
-          FILES=(nro/wolfenstein.nro nro/wolfenstein.nro.sha256)
-          for f in nro/wolfenstein_*.zip nro/wolf_shaders.dslib nro/shadercache_dksh.bin nro/shaders.sha256; do
+          FILES=()
+          for f in nro/wolfenstein_*.zip; do
             if [ -f "$f" ]; then
               FILES+=("$f")
             fi
           done
+          if [ ${#FILES[@]} -eq 0 ]; then
+            FILES=(nro/wolfenstein.nro nro/wolfenstein.nro.sha256)
+          fi
           gh release upload "$TAG" "${FILES[@]}" \
             --repo "${{ github.repository }}" \
             --clobber

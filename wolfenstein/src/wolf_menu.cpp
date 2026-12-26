@@ -339,13 +339,20 @@ void EscribirAutoexecInterno(const std::filesystem::path& game_root, int32_t dis
                              int32_t luces, int32_t particulas) {
   if (game_root.empty()) return;
   const auto cfg = game_root / "base360" / "autoexec.cfg";
+  std::error_code ec;
+  if (distancia >= 3 && sombras > 0 && luces >= 2 && particulas >= 2) {
+    if (std::filesystem::exists(cfg, ec)) {
+      std::ifstream in(cfg);
+      std::string first;
+      if (std::getline(in, first) && first.rfind("// wolfenstein-nx", 0) == 0) {
+        std::filesystem::remove(cfg, ec);
+      }
+    }
+    return;
+  }
   std::ofstream out(cfg, std::ios::binary | std::ios::trunc);
   if (!out) return;
   out << "// wolfenstein-nx auto-generated engine settings\n";
-  // Lossless id Tech 4 culling optimizations (never touches r_zfar so skybox stays intact).
-  out << "set r_useShadowProjectedCull \"1\"\n";
-  out << "set r_useLightScissors \"1\"\n";
-  out << "set r_useOptimizedShadows \"1\"\n";
   if (distancia == 0) {
     out << "set r_lodBias \"3\"\n";
     out << "set g_lodDistScale \"0.45\"\n";

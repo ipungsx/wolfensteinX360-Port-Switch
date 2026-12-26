@@ -1442,32 +1442,23 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
         return;
       }
     }
-    const int32_t sombras_opt = REXCVAR_GET(wolf_calidad_sombras);
     const int32_t luces_opt = REXCVAR_GET(wolf_luces_dinamicas);
-    if (sombras_opt < 2 || luces_opt < 2) {
+    if (luces_opt < 2) {
       const uint32_t blend_d = Register(rex::graphics::XE_GPU_REG_RB_BLENDCONTROL0);
       const uint32_t mask_d = Register(rex::graphics::XE_GPU_REG_RB_COLOR_MASK);
       const uint32_t dc_d = Register(rex::graphics::XE_GPU_REG_RB_DEPTHCONTROL);
-      // Require z_enable (bit 1) so 2D UI stencil clip masks (e.g. Load Game scroll list) are never skipped.
-      const bool z_test = (dc_d & 0x2) != 0;
-      const bool es_volumen_sombra = z_test && !(mask_d & 0xF) && (dc_d & 0x1);
-      const bool es_luz_aditiva = z_test && (mask_d & 0xF) && blend_d == 0x01010101;
-      if (es_volumen_sombra && (sombras_opt == 0 || luces_opt == 0)) {
-        ++skipped_by_mode_;
-        return;
-      }
-      if (es_luz_aditiva && luces_opt == 0) {
-        ++skipped_by_mode_;
-        return;
-      }
-      if ((es_volumen_sombra && sombras_opt == 1) || ((es_volumen_sombra || es_luz_aditiva) && luces_opt == 1)) {
+      // Require z_enable (bit 1) and color write so 2D UI and deferred light-volume stencil masks are never skipped.
+      const bool es_luz_aditiva = (dc_d & 0x2) && (mask_d & 0xF) && blend_d == 0x01010101;
+      if (es_luz_aditiva) {
+        if (luces_opt == 0) {
+          ++skipped_by_mode_;
+          return;
+        }
         const uint32_t tl = Register(rex::graphics::XE_GPU_REG_PA_SC_WINDOW_SCISSOR_TL);
         const uint32_t br = Register(rex::graphics::XE_GPU_REG_PA_SC_WINDOW_SCISSOR_BR);
         const int32_t sw = int32_t(br & 0x3FFF) - int32_t(tl & 0x3FFF);
         const int32_t sh = int32_t((br >> 16) & 0x3FFF) - int32_t((tl >> 16) & 0x3FFF);
-        const uint64_t umbral =
-            (es_volumen_sombra && sombras_opt == 1) ? (1280ull * 720ull / 4ull) : (1280ull * 720ull / 5ull);
-        if (sw > 0 && sh > 0 && uint64_t(sw) * uint64_t(sh) < umbral) {
+        if (sw > 0 && sh > 0 && uint64_t(sw) * uint64_t(sh) < (1280ull * 720ull / 6ull)) {
           ++skipped_by_mode_;
           return;
         }
