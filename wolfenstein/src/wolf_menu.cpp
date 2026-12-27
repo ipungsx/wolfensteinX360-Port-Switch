@@ -341,10 +341,25 @@ void EscribirAutoexecInterno(const std::filesystem::path& game_root, int32_t dis
   std::error_code ec;
   if (distancia >= 3) {
     if (std::filesystem::exists(cfg, ec)) {
-      std::ifstream in(cfg);
-      std::string first;
-      if (std::getline(in, first) && first.rfind("// wolfenstein-nx", 0) == 0) {
+      bool ours = false;
+      {
+        std::ifstream in(cfg);
+        std::string first;
+        if (!std::getline(in, first) || first.empty() || first.rfind("// wolfenstein-nx", 0) == 0) {
+          ours = true;
+        }
+      }  // Close handle before remove(): Horizon OS fsFsDeleteFile fails with TargetLocked while open.
+      if (ours) {
         std::filesystem::remove(cfg, ec);
+        if (std::filesystem::exists(cfg, ec)) {
+          std::remove(cfg.string().c_str());
+        }
+        if (std::filesystem::exists(cfg, ec)) {
+          std::ofstream trunc_out(cfg, std::ios::binary | std::ios::trunc);
+          REXLOG_WARN("wolf: could not remove {} ({}); truncated to empty", cfg.string(), ec.message());
+        } else {
+          REXLOG_INFO("wolf: removed {}", cfg.string());
+        }
       }
     }
     return;

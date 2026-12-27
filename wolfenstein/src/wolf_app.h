@@ -79,6 +79,7 @@ class WolfApp : public rex::ReXApp {
   void OnPostInitLogging() override {
     wolf::cpu::InformarSistema();
     wolf::menu::CargarOpciones();  // the options menu's saved choices, over wolf.toml (before the cvars are final)
+    wolf::menu::EscribirAutoexec(game_data_root());  // update/remove base360/autoexec.cfg before HostPathDevice scans game/
     DefaultFlag("input_vibracion", "true");
     DefaultFlag("input_vibracion_fuerza", "0.5");
     DefaultFlag("nfsmw_dk_compresion_profundidad", "false");
@@ -103,7 +104,6 @@ class WolfApp : public rex::ReXApp {
              " (extract the whole disc with tools/stage_sd.py or extract-xiso)");
       }
     }
-    wolf::menu::EscribirAutoexec(root);
     REXLOG_INFO("wolfenstein: disc at {}; loading {}", root.string(), xex_image);
   }
 
