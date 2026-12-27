@@ -60,6 +60,7 @@ REXCVAR_DEFINE_INT32(wolf_gamma, 100, "CCO", "Gamma in the output pass in hundre
     .range(80, 120);
 
 REXCVAR_DECLARE(int32_t, wolf_gpu_portatil_mhz);         // wolf_app.h
+REXCVAR_DECLARE(bool, wolf_native_single_tile);          // wolf_cpu.cpp
 REXCVAR_DECLARE(bool, wolf_oclusion_real);               // wolf_gpu.cpp
 REXCVAR_DECLARE(int32_t, nfsmw_dk_escala_resolucion);    // sdk/src/x360/deko/destinos.cpp
 REXCVAR_DECLARE(int32_t, nfsmw_nativo_anisotropico);     // sdk/src/x360/deko/texturas.cpp
@@ -135,6 +136,9 @@ std::vector<Fila>& Filas() {
     f.push_back({"OCCLUSION CULLING", "wolf_oclusion_real", {"OFF", "ON"}, {"false", "true"},
                  [] { return size_t(REXCVAR_GET(wolf_oclusion_real)); },
                  [](size_t i) { REXCVAR_SET(wolf_oclusion_real, i == 1); }, false});
+    f.push_back({"SINGLE-TILE MODE", "wolf_native_single_tile", {"OFF", "ON"}, {"false", "true"},
+                 [] { return size_t(REXCVAR_GET(wolf_native_single_tile)); },
+                 [](size_t i) { REXCVAR_SET(wolf_native_single_tile, i == 1); }, true});
     // The handheld GPU clock through Horizon's own profiles (not an overclock). Docked is always 768 MHz.
     f.push_back({"GPU (HANDHELD)", "wolf_gpu_portatil_mhz", {"307 MHZ (STOCK)", "384 MHZ", "460 MHZ"},
                  {"0", "384", "460"},

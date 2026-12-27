@@ -1654,10 +1654,32 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
     const uint32_t physical = memory_->GetPhysicalAddress(clear_rect_);
     base.fetch_vertices[0] = (physical & ~uint32_t(0x3)) | uint32_t(xenos::FetchConstantType::kVertex);
     base.fetch_vertices[1] = (6u << 2) | uint32_t(xenos::Endian::kNone);
-    base.pa_sc_window_offset = 0;
-    base.pa_sc_window_scissor_tl = 0x80000000u;  // window_offset_disable, from 0,0
-    base.pa_sc_window_scissor_br = 0x3FFF3FFFu;
-    base.pa_su_sc_mode_cntl &= ~(1u << 16);       // no vtx_window_offset
+    base.pa_su_sc_mode_cntl &= ~(1u << 16);  // no vtx_window_offset on the full-surface clear quad
+    bool usar_tijera_invitado = false;
+    if (solo_estencil && !msaa) {
+      int32_t sx0 = int32_t(base.pa_sc_window_scissor_tl & 0x3FFF);
+      int32_t sy0 = int32_t((base.pa_sc_window_scissor_tl >> 16) & 0x3FFF);
+      int32_t sx1 = int32_t(base.pa_sc_window_scissor_br & 0x3FFF);
+      int32_t sy1 = int32_t((base.pa_sc_window_scissor_br >> 16) & 0x3FFF);
+      if (!((base.pa_sc_window_scissor_tl >> 31) & 0x1)) {
+        const auto ext15 = [](uint32_t v) { return int32_t(v << 17) >> 17; };
+        const int32_t ox = ext15(base.pa_sc_window_offset & 0x7FFF);
+        const int32_t oy = ext15((base.pa_sc_window_offset >> 16) & 0x7FFF);
+        sx0 += ox;
+        sy0 += oy;
+        sx1 += ox;
+        sy1 += oy;
+      }
+      sx0 = std::max(sx0, 0);
+      sy0 = std::max(sy0, 0);
+      sx1 = std::min(sx1, int32_t(base.rb_surface_info & 0x3FFF));
+      usar_tijera_invitado = (sx1 > sx0 && sy1 > sy0);
+    }
+    if (!usar_tijera_invitado) {
+      base.pa_sc_window_offset = 0;
+      base.pa_sc_window_scissor_tl = 0x80000000u;  // window_offset_disable, from 0,0
+      base.pa_sc_window_scissor_br = 0x3FFF3FFFu;
+    }
     const uint32_t mask = r[g::XE_GPU_REG_RB_COLOR_MASK];
     const uint32_t depth_info = r[g::XE_GPU_REG_RB_DEPTH_INFO];
     const uint32_t depth_control = r[g::XE_GPU_REG_RB_DEPTHCONTROL];
